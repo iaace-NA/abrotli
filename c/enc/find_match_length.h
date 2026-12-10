@@ -11,6 +11,10 @@
 
 #include "common/platform.h"
 
+#if defined(__AVX2__)
+#include <immintrin.h>
+#endif
+
 #if defined(__cplusplus) || defined(c_plusplus)
 extern "C" {
 #endif
@@ -21,6 +25,19 @@ static BROTLI_INLINE size_t FindMatchLengthWithLimit(const uint8_t* s1,
                                                      const uint8_t* s2,
                                                      size_t limit) {
   const uint8_t *s1_orig = s1;
+#if defined(__AVX2__)
+  for (; limit >= 32; limit -= 32) {
+    __m256i v1 = _mm256_loadu_si256((const __m256i*)(const void*)s1);
+    __m256i v2 = _mm256_loadu_si256((const __m256i*)(const void*)s2);
+    uint32_t eq = (uint32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(v1, v2));
+    uint32_t diff = ~eq;
+    if (diff != 0) {
+      return (size_t)(s1 - s1_orig) + (size_t)BROTLI_TZCNT64((uint64_t)diff);
+    }
+    s1 += 32;
+    s2 += 32;
+  }
+#endif
   for (; limit >= 8; limit -= 8) {
     uint64_t x = BROTLI_UNALIGNED_LOAD64LE(s2) ^
                  BROTLI_UNALIGNED_LOAD64LE(s1);

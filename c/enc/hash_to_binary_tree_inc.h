@@ -212,28 +212,55 @@ static BROTLI_INLINE size_t FN(FindAllMatches)(
   size_t best_len = 1;
   const size_t short_match_max_backward =
       params->quality != HQ_ZOPFLIFICATION_QUALITY ? 16 : 64;
-  size_t stop = cur_ix - short_match_max_backward;
-  uint32_t dict_matches[BROTLI_MAX_STATIC_DICTIONARY_MATCH_LEN + 1];
   size_t i;
-  if (cur_ix < short_match_max_backward) { stop = 0; }
-  for (i = cur_ix - 1; i > stop && best_len <= 2; --i) {
-    size_t prev_ix = i;
-    const size_t backward = cur_ix - prev_ix;
-    if (BROTLI_PREDICT_FALSE(backward > max_backward)) {
-      break;
-    }
-    prev_ix &= ring_buffer_mask;
-    if (data[cur_ix_masked] != data[prev_ix] ||
-        data[cur_ix_masked + 1] != data[prev_ix + 1]) {
-      continue;
-    }
-    {
+#if defined(SUPPORTS_SSE_2) && defined(BROTLI_BSR32)
+  if (BROTLI_PREDICT_TRUE(short_match_max_backward == 16 &&
+                          cur_ix_masked >= 16 && max_backward >= 15)) {
+    /* Compare bytes at [cur_ix_masked - 16 .. cur_ix_masked - 1] in parallel,
+       then scan hits from highest bit (smallest backward distance) down. */
+    __m128i v0 = _mm_loadu_si128((const __m128i*)(const void*)(data + cur_ix_masked - 16));
+    __m128i v1 = _mm_loadu_si128((const __m128i*)(const void*)(data + cur_ix_masked - 15));
+    __m128i b0 = _mm_set1_epi8((char)data[cur_ix_masked]);
+    __m128i b1 = _mm_set1_epi8((char)data[cur_ix_masked + 1]);
+    uint32_t m = (uint32_t)_mm_movemask_epi8(
+        _mm_and_si128(_mm_cmpeq_epi8(v0, b0), _mm_cmpeq_epi8(v1, b1))) & 0xFFFEu;
+    while (m != 0 && best_len <= 2) {
+      uint32_t bit = BROTLI_BSR32(m);
+      size_t backward = 16u - bit;
+      size_t prev_ix = cur_ix_masked - backward;
       const size_t len =
           FindMatchLengthWithLimit(&data[prev_ix], &data[cur_ix_masked],
                                    max_length);
+      m ^= (1u << bit);
       if (len > best_len) {
         best_len = len;
         InitBackwardMatch(matches++, backward, len);
+      }
+    }
+  } else
+#endif
+  {
+    size_t stop =
+        cur_ix < short_match_max_backward ? 0 : cur_ix - short_match_max_backward;
+    for (i = cur_ix - 1; i > stop && best_len <= 2; --i) {
+      size_t prev_ix = i;
+      const size_t backward = cur_ix - prev_ix;
+      if (BROTLI_PREDICT_FALSE(backward > max_backward)) {
+        break;
+      }
+      prev_ix &= ring_buffer_mask;
+      if (data[cur_ix_masked] != data[prev_ix] ||
+          data[cur_ix_masked + 1] != data[prev_ix + 1]) {
+        continue;
+      }
+      {
+        const size_t len =
+            FindMatchLengthWithLimit(&data[prev_ix], &data[cur_ix_masked],
+                                     max_length);
+        if (len > best_len) {
+          best_len = len;
+          InitBackwardMatch(matches++, backward, len);
+        }
       }
     }
   }
@@ -241,11 +268,12 @@ static BROTLI_INLINE size_t FN(FindAllMatches)(
     matches = FN(StoreAndFindMatches)(self, data, cur_ix,
         ring_buffer_mask, max_length, max_backward, &best_len, matches);
   }
-  for (i = 0; i <= BROTLI_MAX_STATIC_DICTIONARY_MATCH_LEN; ++i) {
-    dict_matches[i] = kInvalidMatch;
-  }
-  {
+  if (best_len < BROTLI_MAX_STATIC_DICTIONARY_MATCH_LEN) {
+    uint32_t dict_matches[BROTLI_MAX_STATIC_DICTIONARY_MATCH_LEN + 1];
     size_t minlen = BROTLI_MAX(size_t, 4, best_len + 1);
+    for (i = 0; i <= BROTLI_MAX_STATIC_DICTIONARY_MATCH_LEN; ++i) {
+      dict_matches[i] = kInvalidMatch;
+    }
     if (BrotliFindAllStaticDictionaryMatches(dictionary,
         &data[cur_ix_masked], minlen, max_length, &dict_matches[0])) {
       size_t maxlen = BROTLI_MIN(

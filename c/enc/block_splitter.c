@@ -17,6 +17,10 @@
 #include "memory.h"
 #include "quality.h"
 
+#if defined(__AVX2__)
+#include <immintrin.h>
+#endif
+
 #if defined(__cplusplus) || defined(c_plusplus)
 extern "C" {
 #endif

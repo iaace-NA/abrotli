@@ -45,6 +45,7 @@ endif()
 option(BUILD_SHARED_LIBS "Build shared libraries" ON)
 set(BROTLI_BUILD_TOOLS ON CACHE BOOL "Build/install CLI tools")
 set(BROTLI_BUILD_FOR_PACKAGE OFF CACHE BOOL "Build/install both shared and static libraries")
+option(ABROTLI_ENABLE_AVX2 "Enable AVX2/BMI2 flags on x86_64 GCC/Clang" ON)
 
 if (BROTLI_BUILD_FOR_PACKAGE AND NOT BUILD_SHARED_LIBS)
   message(FATAL_ERROR "Both BROTLI_BUILD_FOR_PACKAGE and BUILD_SHARED_LIBS are set")
@@ -170,6 +171,15 @@ endforeach()  # BROTLI_xxx_LIBRARIES
 
 target_link_libraries(brotlidec brotlicommon)
 target_link_libraries(brotlienc brotlicommon)
+
+if (ABROTLI_ENABLE_AVX2 AND
+    CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$" AND
+    CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(brotlienc PRIVATE -mavx2 -mbmi -mbmi2)
+  if (BROTLI_BUILD_FOR_PACKAGE)
+    target_compile_options(brotlienc-static PRIVATE -mavx2 -mbmi -mbmi2)
+  endif()
+endif()
 
 # For projects stuck on older versions of CMake, this will set the
 # BROTLI_INCLUDE_DIRS and BROTLI_LIBRARIES variables so they still

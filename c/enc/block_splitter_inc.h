@@ -121,6 +121,78 @@ static size_t FN(FindBlocks)(const DataType* data, const size_t length,
     static const size_t prologue_length = 2000;
     static const double multiplier = 0.07 / 2000;
     size_t k;
+#if defined(__AVX2__)
+    {
+      const double* BROTLI_RESTRICT ic_row = &insert_cost[insert_cost_ix];
+      uint8_t best_k = 0;
+      __m256d vmin = _mm256_set1_pd(1e99);
+      for (k = 0; k + 4 <= num_histograms; k += 4) {
+        __m256d vc = _mm256_add_pd(_mm256_loadu_pd(&cost[k]),
+                                   _mm256_loadu_pd(&ic_row[k]));
+        _mm256_storeu_pd(&cost[k], vc);
+        vmin = _mm256_min_pd(vmin, vc);
+      }
+      {
+        double tmp_m[4];
+        _mm256_storeu_pd(tmp_m, vmin);
+        double m0 = tmp_m[0] < tmp_m[1] ? tmp_m[0] : tmp_m[1];
+        double m1 = tmp_m[2] < tmp_m[3] ? tmp_m[2] : tmp_m[3];
+        min_cost = m0 < m1 ? m0 : m1;
+      }
+      for (; k < num_histograms; ++k) {
+        cost[k] += ic_row[k];
+        if (cost[k] < min_cost) min_cost = cost[k];
+      }
+      /* Keep lowest index on exact tie to match scalar `<`. */
+      {
+        __m256d vmc = _mm256_set1_pd(min_cost);
+        int found = 0;
+        for (k = 0; k + 4 <= num_histograms; k += 4) {
+          int m = _mm256_movemask_pd(
+              _mm256_cmp_pd(_mm256_loadu_pd(&cost[k]), vmc, _CMP_EQ_OQ));
+          if (m) {
+            best_k = (uint8_t)(k + (size_t)__builtin_ctz((unsigned)m));
+            found = 1;
+            break;
+          }
+        }
+        if (!found) {
+          for (; k < num_histograms; ++k) {
+            if (cost[k] == min_cost) {
+              best_k = (uint8_t)k;
+              break;
+            }
+          }
+        }
+        block_id[byte_ix] = best_k;
+        if (byte_ix < prologue_length) {
+          block_switch_cost *= 0.77 + multiplier * (double)byte_ix;
+        }
+        {
+          __m256d vbsc = _mm256_set1_pd(block_switch_cost);
+          for (k = 0; k + 8 <= num_histograms; k += 8) {
+            __m256d c0 = _mm256_sub_pd(_mm256_loadu_pd(&cost[k]), vmc);
+            __m256d c1 = _mm256_sub_pd(_mm256_loadu_pd(&cost[k + 4]), vmc);
+            __m256d ge0 = _mm256_cmp_pd(c0, vbsc, _CMP_GE_OQ);
+            __m256d ge1 = _mm256_cmp_pd(c1, vbsc, _CMP_GE_OQ);
+            _mm256_storeu_pd(&cost[k], _mm256_blendv_pd(c0, vbsc, ge0));
+            _mm256_storeu_pd(&cost[k + 4], _mm256_blendv_pd(c1, vbsc, ge1));
+            switch_signal[ix + (k >> 3)] = (uint8_t)(
+                _mm256_movemask_pd(ge0) | (_mm256_movemask_pd(ge1) << 4));
+          }
+        }
+      }
+      for (; k < num_histograms; ++k) {
+        cost[k] -= min_cost;
+        if (cost[k] >= block_switch_cost) {
+          const uint8_t mask = (uint8_t)(1u << (k & 7));
+          cost[k] = block_switch_cost;
+          BROTLI_DCHECK((k >> 3) < bitmap_len);
+          switch_signal[ix + (k >> 3)] |= mask;
+        }
+      }
+    }
+#else
     for (k = 0; k < num_histograms; ++k) {
       /* We are coding the symbol with entropy code k. */
       cost[k] += insert_cost[insert_cost_ix + k];
@@ -142,6 +214,7 @@ static size_t FN(FindBlocks)(const DataType* data, const size_t length,
         switch_signal[ix + (k >> 3)] |= mask;
       }
     }
+#endif
   }
 
   byte_ix = length - 1;

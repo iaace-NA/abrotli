@@ -22,6 +22,10 @@
 #include "params.h"
 #include "quality.h"
 
+#if defined(__AVX2__)
+#include <immintrin.h>
+#endif
+
 #if defined(__cplusplus) || defined(c_plusplus)
 extern "C" {
 #endif
@@ -700,11 +704,413 @@ static void MergeMatches(BackwardMatch* dst,
   while (len2-- > 0) *dst++ = *src2++;
 }
 
+static BROTLI_INLINE size_t ComputeMinCopyLenSoA(
+    const float start_cost, const float* BROTLI_RESTRICT costs,
+    const size_t num_bytes, const size_t pos) {
+  float min_cost = start_cost;
+  size_t len = 2;
+  size_t next_len_bucket = 4;
+  size_t next_len_offset = 10;
+  /* Scalar scan through the first length bucket (len < 10). */
+  while (len < 10 && pos + len <= num_bytes && costs[pos + len] <= min_cost) {
+    ++len;
+  }
+  if (len < 10 || pos + len > num_bytes) return len;
+  min_cost += 1.0f;
+  next_len_offset = 14;
+  next_len_bucket = 8;
+  for (;;) {
+    const size_t limit = BROTLI_MIN(size_t, next_len_offset, num_bytes - pos + 1);
+#if defined(__AVX2__)
+    __m256 vmc = _mm256_set1_ps(min_cost);
+    while (len + 8 <= limit) {
+      __m256 vc = _mm256_loadu_ps(&costs[pos + len]);
+      int mask = _mm256_movemask_ps(_mm256_cmp_ps(vc, vmc, _CMP_LE_OQ));
+      if (mask != 0xFF) {
+        return len + (size_t)__builtin_ctz((unsigned)(~mask & 0xFF));
+      }
+      len += 8;
+    }
+#endif
+    while (len < limit && costs[pos + len] <= min_cost) ++len;
+    if (len < next_len_offset || pos + len > num_bytes) return len;
+    min_cost += 1.0f;
+    next_len_offset += next_len_bucket;
+    next_len_bucket *= 2;
+  }
+}
+
+static BROTLI_INLINE size_t RelaxRingMatchQ10(
+    ZopfliNode* BROTLI_RESTRICT nodes, float* BROTLI_RESTRICT costs,
+    size_t i, size_t start, size_t best_len, size_t len, size_t backward,
+    size_t j, uint16_t inscode, float base_cost, float dist_cost,
+    size_t max_zopfli_len, const float* BROTLI_RESTRICT cext_tbl,
+    const float* BROTLI_RESTRICT cmd_row,
+    const float* BROTLI_RESTRICT last_row,
+    const float* BROTLI_RESTRICT cost_cmd) {
+  size_t result = 0;
+  size_t l;
+  for (l = best_len + 1; l <= len; ++l) {
+    float cost;
+    if (l <= max_zopfli_len) {
+      if (j == 0) {
+        const uint16_t cmd1 =
+            CombineLengthCodes(inscode, GetCopyLengthCode(l), 1);
+        const float head_cost = cmd1 < 128 ? base_cost : dist_cost;
+        cost = (head_cost + cext_tbl[l]) + last_row[l];
+      } else {
+        cost = (dist_cost + cext_tbl[l]) + cmd_row[l];
+      }
+    } else {
+      const uint16_t copycode = GetCopyLengthCode(l);
+      const uint16_t cmdcode = CombineLengthCodes(inscode, copycode, j == 0);
+      cost = ((cmdcode < 128 ? base_cost : dist_cost) +
+          (float)GetCopyExtra(copycode)) + cost_cmd[cmdcode];
+    }
+    if (cost < costs[i + l]) {
+      costs[i + l] = cost;
+      UpdateZopfliNode(nodes, i, start, l, l, backward, j + 1, cost);
+      result = BROTLI_MAX(size_t, result, l);
+    }
+  }
+  return result;
+}
+
+static size_t BrotliZopfliComputeShortestPathFastQ10(
+    MemoryManager* m, size_t num_bytes, size_t position,
+    const uint8_t* ringbuffer, size_t ringbuffer_mask,
+    const BrotliEncoderParams* params, const int* dist_cache, Hasher* hasher,
+    ZopfliNode* nodes) {
+  const size_t stream_offset = params->stream_offset;
+  const size_t max_backward_limit = BROTLI_MAX_BACKWARD_LIMIT(params->lgwin);
+  const size_t max_zopfli_len = MAX_ZOPFLI_LEN_QUALITY_10;
+  BackwardMatch* BROTLI_RESTRICT matches =
+      BROTLI_ALLOC(m, BackwardMatch, MAX_NUM_MATCHES_H10 + 64);
+  const size_t store_end = num_bytes >= StoreLookaheadH10() ?
+      position + num_bytes - StoreLookaheadH10() + 1 : position;
+  ZopfliCostModel* model = BROTLI_ALLOC(m, ZopfliCostModel, 1);
+  float* BROTLI_RESTRICT costs = BROTLI_ALLOC(m, float, num_bytes + 32);
+  size_t idx;
+  if (BROTLI_IS_OOM(m) || BROTLI_IS_NULL(model) || BROTLI_IS_NULL(matches) ||
+      BROTLI_IS_NULL(costs)) {
+    return 0;
+  }
+  for (idx = 0; idx < num_bytes + 32; ++idx) costs[idx] = kInfinity;
+  costs[0] = 0.0f;
+  nodes[0].length = 0;
+  nodes[0].u.cost = 0;
+  InitZopfliCostModel(m, model, &params->dist, num_bytes);
+  if (BROTLI_IS_OOM(m)) return 0;
+  ZopfliCostModelSetFromLiteralCosts(model, position, ringbuffer, ringbuffer_mask);
+
+  /* Keep strict left-to-right float addition ((dist_cost + cext) + cost_cmd)
+     for 100% bit-exactness with UpdateNodes. */
+  float cext_tbl[MAX_ZOPFLI_LEN_QUALITY_10 + 16];
+  float cmd_cost_tbl[24][MAX_ZOPFLI_LEN_QUALITY_10 + 16];
+  float last_cmd_tbl[24][MAX_ZOPFLI_LEN_QUALITY_10 + 16];
+  {
+    uint16_t ic;
+    size_t l;
+    for (l = 0; l <= max_zopfli_len; ++l) {
+      cext_tbl[l] = l >= 2 ? (float)GetCopyExtra(GetCopyLengthCode(l)) : 0.0f;
+    }
+    for (ic = 0; ic < 24; ++ic) {
+      for (l = 2; l <= max_zopfli_len; ++l) {
+        uint16_t cc = GetCopyLengthCode(l);
+        cmd_cost_tbl[ic][l] = model->cost_cmd_[CombineLengthCodes(ic, cc, 0)];
+        last_cmd_tbl[ic][l] = model->cost_cmd_[CombineLengthCodes(ic, cc, 1)];
+      }
+    }
+  }
+
+  const float* BROTLI_RESTRICT lit_costs = model->literal_costs_;
+  const float min_cost_cmd = model->min_cost_cmd_;
+  const float* BROTLI_RESTRICT cost_dist = model->cost_dist_;
+  const float* BROTLI_RESTRICT cost_cmd = model->cost_cmd_;
+  const uint32_t ndirect = params->dist.num_direct_distance_codes;
+  const uint32_t npostfix = params->dist.distance_postfix_bits;
+
+  /* q10 has MaxZopfliCandidates == 1, so only the single best starting
+     position is needed (keeping newer on exact ties like StartPosQueuePush). */
+  PosData best_pos;
+  best_pos.costdiff = kInfinity;
+  best_pos.pos = 0;
+  best_pos.cost = kInfinity;
+  best_pos.distance_cache[0] = dist_cache[0];
+  best_pos.distance_cache[1] = dist_cache[1];
+  best_pos.distance_cache[2] = dist_cache[2];
+  best_pos.distance_cache[3] = dist_cache[3];
+
+  #define EVAL_NODE_Q10(p_idx) do { \
+    float nc_ = costs[p_idx]; \
+    nodes[p_idx].u.shortcut = ComputeDistanceShortcut( \
+        position + stream_offset, (p_idx), max_backward_limit, 0, nodes); \
+    if (nc_ <= lit_costs[p_idx]) { \
+      float cd_ = nc_ - lit_costs[p_idx]; \
+      if (cd_ <= best_pos.costdiff) { \
+        best_pos.pos = (p_idx); \
+        best_pos.cost = nc_; \
+        best_pos.costdiff = cd_; \
+        ComputeDistanceCache((p_idx), dist_cache, nodes, \
+                             best_pos.distance_cache); \
+      } \
+    } \
+  } while (0)
+
+  for (size_t i = 0; i + HashTypeLengthH10() - 1 < num_bytes; ++i) {
+    const size_t pos = position + i;
+    const size_t cur_ix_masked = pos & ringbuffer_mask;
+    const size_t max_distance = BROTLI_MIN(size_t, pos, max_backward_limit);
+    const size_t dictionary_start =
+        BROTLI_MIN(size_t, pos + stream_offset, max_backward_limit);
+    const size_t max_len = num_bytes - i;
+    size_t num_matches = FindAllMatchesH10(&hasher->privat._H10,
+        params->dictionary.contextual.dict[0], ringbuffer, ringbuffer_mask,
+        pos, max_len, max_distance, dictionary_start, params, matches);
+    if (num_matches > 0 &&
+        BackwardMatchLength(&matches[num_matches - 1]) > max_zopfli_len) {
+      matches[0] = matches[num_matches - 1];
+      num_matches = 1;
+    }
+
+    EVAL_NODE_Q10(i);
+    {
+      const float lc_i = lit_costs[i];
+      const size_t start = best_pos.pos;
+      const uint16_t inscode = GetInsertLengthCode(i - start);
+      const float base_cost =
+          best_pos.costdiff + (float)GetInsertExtra(inscode) + lc_i;
+      const float min_cost =
+          (best_pos.cost + min_cost_cmd) + (lc_i - lit_costs[start]);
+      const size_t min_len =
+          ComputeMinCopyLenSoA(min_cost, costs, num_bytes, i);
+      size_t result = 0;
+      size_t best_len = min_len - 1;
+      const int d0 = best_pos.distance_cache[0];
+      const int d1 = best_pos.distance_cache[1];
+      const int d2 = best_pos.distance_cache[2];
+      const int d3 = best_pos.distance_cache[3];
+      const int dc16[16] = {
+        d0, d1, d2, d3,
+        d0 - 1, d0 + 1, d0 - 2, d0 + 2, d0 - 3, d0 + 3,
+        d1 - 1, d1 + 1, d1 - 2, d1 + 2, d1 - 3, d1 + 3
+      };
+
+      /* 16 distance-ring probes (non-wrapping fast check). */
+      if (BROTLI_PREDICT_TRUE(pos <= ringbuffer_mask && best_len < max_len)) {
+        const size_t init_best = best_len;
+        const uint8_t* cont_ptr = ringbuffer + pos + init_best;
+        const uint8_t cont = ringbuffer[cur_ix_masked + init_best];
+        const size_t lim = BROTLI_MIN(size_t, max_distance, pos);
+        uint32_t hit_mask = 0;
+#if defined(__AVX2__)
+        /* Compute validity (1 <= dc16[j] <= lim) in 8-wide SIMD and clamp
+           invalid offsets to 0 so continuation byte loads never out-of-bounds. */
+        {
+          const __m256i vmax_u = _mm256_set1_epi32((int)(uint32_t)lim ^ (int)0x80000000u);
+          const __m256i vsign = _mm256_set1_epi32((int)0x80000000u);
+          const __m256i vone = _mm256_set1_epi32(1);
+          __m256i vd0 = _mm256_loadu_si256((const __m256i*)(const void*)&dc16[0]);
+          __m256i vd1 = _mm256_loadu_si256((const __m256i*)(const void*)&dc16[8]);
+          __m256i vm0 = _mm256_cmpgt_epi32(
+              vmax_u, _mm256_xor_si256(_mm256_sub_epi32(vd0, vone), vsign));
+          __m256i vm1 = _mm256_cmpgt_epi32(
+              vmax_u, _mm256_xor_si256(_mm256_sub_epi32(vd1, vone), vsign));
+          vd0 = _mm256_and_si256(vd0, vm0);
+          vd1 = _mm256_and_si256(vd1, vm1);
+          /* Note: cmpgt(vmax_u, (bw-1)^sign) is true iff (bw-1) < lim. */
+          int safe_d[16];
+          _mm256_storeu_si256((__m256i*)(void*)&safe_d[0], vd0);
+          _mm256_storeu_si256((__m256i*)(void*)&safe_d[8], vd1);
+          uint32_t m0 = (uint32_t)_mm256_movemask_ps(_mm256_castsi256_ps(vm0));
+          uint32_t m1 = (uint32_t)_mm256_movemask_ps(_mm256_castsi256_ps(vm1));
+          uint32_t valid_mask = m0 | (m1 << 8);
+          /* Gather 16 continuation bytes and compare in one SSE2 vector. */
+          __m128i vc = _mm_setr_epi8(
+              (char)cont_ptr[-safe_d[0]], (char)cont_ptr[-safe_d[1]],
+              (char)cont_ptr[-safe_d[2]], (char)cont_ptr[-safe_d[3]],
+              (char)cont_ptr[-safe_d[4]], (char)cont_ptr[-safe_d[5]],
+              (char)cont_ptr[-safe_d[6]], (char)cont_ptr[-safe_d[7]],
+              (char)cont_ptr[-safe_d[8]], (char)cont_ptr[-safe_d[9]],
+              (char)cont_ptr[-safe_d[10]], (char)cont_ptr[-safe_d[11]],
+              (char)cont_ptr[-safe_d[12]], (char)cont_ptr[-safe_d[13]],
+              (char)cont_ptr[-safe_d[14]], (char)cont_ptr[-safe_d[15]]);
+          hit_mask = (uint32_t)_mm_movemask_epi8(
+              _mm_cmpeq_epi8(vc, _mm_set1_epi8((char)cont))) & valid_mask;
+        }
+#else
+        for (size_t j = 0; j < BROTLI_NUM_DISTANCE_SHORT_CODES; ++j) {
+          const size_t backward = (size_t)dc16[j];
+          if (backward - 1 < lim && cont_ptr[-(ptrdiff_t)backward] == cont) {
+            hit_mask |= (1u << j);
+          }
+        }
+#endif
+        while (hit_mask && best_len < max_len) {
+          const size_t j = (size_t)__builtin_ctz(hit_mask);
+          const size_t backward = (size_t)dc16[j];
+          const size_t prev_ix = pos - backward;
+          hit_mask &= hit_mask - 1;
+          if (best_len != init_best &&
+              ringbuffer[cur_ix_masked + best_len] != ringbuffer[prev_ix + best_len]) {
+            continue;
+          }
+          {
+            const size_t len = FindMatchLengthWithLimit(
+                &ringbuffer[prev_ix], &ringbuffer[cur_ix_masked], max_len);
+            if (len > best_len) {
+              const size_t r = RelaxRingMatchQ10(
+                  nodes, costs, i, start, best_len, len, backward, j, inscode,
+                  base_cost, base_cost + cost_dist[j], max_zopfli_len,
+                  cext_tbl, cmd_cost_tbl[inscode], last_cmd_tbl[inscode],
+                  cost_cmd);
+              result = BROTLI_MAX(size_t, result, r);
+              best_len = len;
+            }
+          }
+        }
+      } else {
+        for (size_t j = 0; j < BROTLI_NUM_DISTANCE_SHORT_CODES && best_len < max_len; ++j) {
+          const size_t backward = (size_t)dc16[j];
+          if (backward - 1 >= max_distance) continue;
+          {
+            const size_t prev_ix = (pos - backward) & ringbuffer_mask;
+            if (BROTLI_PREDICT_FALSE(prev_ix + best_len > ringbuffer_mask) ||
+                ringbuffer[cur_ix_masked + best_len] != ringbuffer[prev_ix + best_len]) {
+              continue;
+            }
+            {
+              const size_t len = FindMatchLengthWithLimit(
+                  &ringbuffer[prev_ix], &ringbuffer[cur_ix_masked], max_len);
+              if (len > best_len) {
+                const size_t r = RelaxRingMatchQ10(
+                    nodes, costs, i, start, best_len, len, backward, j, inscode,
+                    base_cost, base_cost + cost_dist[j], max_zopfli_len,
+                    cext_tbl, cmd_cost_tbl[inscode], last_cmd_tbl[inscode],
+                    cost_cmd);
+                result = BROTLI_MAX(size_t, result, r);
+                best_len = len;
+              }
+            }
+          }
+        }
+      }
+
+      /* Candidate matches (AVX2 8-wide filter when inside table range). */
+      {
+        size_t len = min_len;
+        const float* BROTLI_RESTRICT row = cmd_cost_tbl[inscode];
+        for (size_t j = 0; j < num_matches; ++j) {
+          BackwardMatch match = matches[j];
+          size_t dist = match.distance;
+          BROTLI_BOOL is_dict = TO_BROTLI_BOOL(dist > dictionary_start);
+          size_t dist_code = dist + BROTLI_NUM_DISTANCE_SHORT_CODES - 1;
+          uint16_t dist_symbol;
+          uint32_t distextra;
+          float dist_cost;
+          size_t max_match_len;
+          PrefixEncodeCopyDistance(dist_code, ndirect, npostfix,
+                                   &dist_symbol, &distextra);
+          dist_cost = base_cost + (float)(dist_symbol >> 10) +
+              cost_dist[dist_symbol & 0x3FF];
+          max_match_len = BackwardMatchLength(&match);
+          if (len < max_match_len &&
+              (is_dict || max_match_len > max_zopfli_len)) {
+            len = max_match_len;
+          }
+          if (is_dict || max_match_len > max_zopfli_len) {
+            if (len <= max_match_len) {
+              const size_t len_code =
+                  is_dict ? BackwardMatchLengthCode(&match) : len;
+              const uint16_t copycode = GetCopyLengthCode(len_code);
+              const uint16_t cmdcode = CombineLengthCodes(inscode, copycode, 0);
+              const float cost =
+                  (dist_cost + (float)GetCopyExtra(copycode)) + cost_cmd[cmdcode];
+              if (cost < costs[i + len]) {
+                costs[i + len] = cost;
+                UpdateZopfliNode(nodes, i, start, len, len_code, dist, 0, cost);
+                result = BROTLI_MAX(size_t, result, len);
+              }
+              len++;
+            }
+          } else {
+#if defined(__AVX2__)
+            __m256 vdc = _mm256_set1_ps(dist_cost);
+            while (len + 8 <= max_match_len + 1) {
+              __m256 vc = _mm256_add_ps(
+                  _mm256_add_ps(vdc, _mm256_loadu_ps(&cext_tbl[len])),
+                  _mm256_loadu_ps(&row[len]));
+              __m256 vcur = _mm256_loadu_ps(&costs[i + len]);
+              unsigned mask = (unsigned)_mm256_movemask_ps(
+                  _mm256_cmp_ps(vc, vcur, _CMP_LT_OQ));
+              if (mask != 0) {
+                float tmpc[8];
+                _mm256_storeu_ps(tmpc, vc);
+                while (mask) {
+                  unsigned b = (unsigned)__builtin_ctz(mask);
+                  size_t l = len + b;
+                  mask &= mask - 1;
+                  costs[i + l] = tmpc[b];
+                  UpdateZopfliNode(nodes, i, start, l, l, dist, 0, tmpc[b]);
+                  result = BROTLI_MAX(size_t, result, l);
+                }
+              }
+              len += 8;
+            }
+#endif
+            for (; len <= max_match_len; ++len) {
+              const float cost = (dist_cost + cext_tbl[len]) + row[len];
+              if (cost < costs[i + len]) {
+                costs[i + len] = cost;
+                UpdateZopfliNode(nodes, i, start, len, len, dist, 0, cost);
+                result = BROTLI_MAX(size_t, result, len);
+              }
+            }
+          }
+        }
+      }
+
+      {
+        size_t skip = result;
+        if (skip < BROTLI_LONG_COPY_QUICK_STEP) skip = 0;
+        if (num_matches == 1 &&
+            BackwardMatchLength(&matches[0]) > max_zopfli_len) {
+          skip = BROTLI_MAX(size_t, BackwardMatchLength(&matches[0]), skip);
+        }
+        if (skip > 1) {
+          StoreRangeH10(&hasher->privat._H10, ringbuffer, ringbuffer_mask,
+              pos + 1, BROTLI_MIN(size_t, pos + skip, store_end));
+          skip--;
+          while (skip) {
+            i++;
+            if (i + HashTypeLengthH10() - 1 >= num_bytes) break;
+            EVAL_NODE_Q10(i);
+            skip--;
+          }
+        }
+      }
+    }
+  }
+  #undef EVAL_NODE_Q10
+  BROTLI_FREE(m, costs);
+  CleanupZopfliCostModel(m, model);
+  BROTLI_FREE(m, model);
+  BROTLI_FREE(m, matches);
+  return ComputeShortestPathFromNodes(num_bytes, nodes);
+}
+
 /* REQUIRES: nodes != NULL and len(nodes) >= num_bytes + 1 */
 size_t BrotliZopfliComputeShortestPath(MemoryManager* m, size_t num_bytes,
     size_t position, const uint8_t* ringbuffer, size_t ringbuffer_mask,
     ContextLut literal_context_lut, const BrotliEncoderParams* params,
     const int* dist_cache, Hasher* hasher, ZopfliNode* nodes) {
+  if (params->quality <= 10 && params->dictionary.compound.total_size == 0 &&
+      !params->dictionary.contextual.context_based &&
+      ((position & ringbuffer_mask) + num_bytes <= ringbuffer_mask)) {
+    return BrotliZopfliComputeShortestPathFastQ10(
+        m, num_bytes, position, ringbuffer, ringbuffer_mask,
+        params, dist_cache, hasher, nodes);
+  }
   const size_t stream_offset = params->stream_offset;
   const size_t max_backward_limit = BROTLI_MAX_BACKWARD_LIMIT(params->lgwin);
   const size_t max_zopfli_len = MaxZopfliLen(params);
