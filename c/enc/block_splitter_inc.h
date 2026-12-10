@@ -67,8 +67,8 @@ static size_t FN(FindBlocks)(const DataType* data, const size_t length,
                              const double block_switch_bitcost,
                              const size_t num_histograms,
                              const HistogramType* histograms,
-                             double* insert_cost,
-                             double* cost,
+                             float* insert_cost,
+                             float* cost,
                              uint8_t* switch_signal,
                              uint8_t* block_id) {
   const size_t alphabet_size = FN(HistogramDataSize)();
@@ -93,14 +93,14 @@ static size_t FN(FindBlocks)(const DataType* data, const size_t length,
   memset(insert_cost, 0,
          sizeof(insert_cost[0]) * alphabet_size * num_histograms);
   for (i = 0; i < num_histograms; ++i) {
-    insert_cost[i] = FastLog2((uint32_t)histograms[i].total_count_);
+    insert_cost[i] = (float)FastLog2((uint32_t)histograms[i].total_count_);
   }
   for (i = alphabet_size; i != 0;) {
     /* Reverse order to use the 0-th row as a temporary storage. */
     --i;
     for (j = 0; j < num_histograms; ++j) {
       insert_cost[i * num_histograms + j] =
-          insert_cost[j] - BitCost(histograms[j].data_[i]);
+          insert_cost[j] - (float)BitCost(histograms[j].data_[i]);
     }
   }
 
@@ -116,40 +116,43 @@ static size_t FN(FindBlocks)(const DataType* data, const size_t length,
     size_t ix = byte_ix * bitmap_len;
     size_t symbol = data[byte_ix];
     size_t insert_cost_ix = symbol * num_histograms;
-    double min_cost = 1e99;
-    double block_switch_cost = block_switch_bitcost;
+    float min_cost = 1e30f;
+    float block_switch_cost = (float)block_switch_bitcost;
     static const size_t prologue_length = 2000;
-    static const double multiplier = 0.07 / 2000;
+    static const float multiplier = 0.07f / 2000.0f;
     size_t k;
 #if defined(__AVX2__)
     {
-      const double* BROTLI_RESTRICT ic_row = &insert_cost[insert_cost_ix];
+      const float* BROTLI_RESTRICT ic_row = &insert_cost[insert_cost_ix];
       uint8_t best_k = 0;
-      __m256d vmin = _mm256_set1_pd(1e99);
-      for (k = 0; k + 4 <= num_histograms; k += 4) {
-        __m256d vc = _mm256_add_pd(_mm256_loadu_pd(&cost[k]),
-                                   _mm256_loadu_pd(&ic_row[k]));
-        _mm256_storeu_pd(&cost[k], vc);
-        vmin = _mm256_min_pd(vmin, vc);
+      __m256 vmin = _mm256_set1_ps(1e30f);
+      for (k = 0; k + 8 <= num_histograms; k += 8) {
+        __m256 vc = _mm256_add_ps(_mm256_loadu_ps(&cost[k]),
+                                  _mm256_loadu_ps(&ic_row[k]));
+        _mm256_storeu_ps(&cost[k], vc);
+        vmin = _mm256_min_ps(vmin, vc);
       }
       {
-        double tmp_m[4];
-        _mm256_storeu_pd(tmp_m, vmin);
-        double m0 = tmp_m[0] < tmp_m[1] ? tmp_m[0] : tmp_m[1];
-        double m1 = tmp_m[2] < tmp_m[3] ? tmp_m[2] : tmp_m[3];
-        min_cost = m0 < m1 ? m0 : m1;
+        float tmp_m[8];
+        _mm256_storeu_ps(tmp_m, vmin);
+        float a0 = tmp_m[0] < tmp_m[1] ? tmp_m[0] : tmp_m[1];
+        float a1 = tmp_m[2] < tmp_m[3] ? tmp_m[2] : tmp_m[3];
+        float a2 = tmp_m[4] < tmp_m[5] ? tmp_m[4] : tmp_m[5];
+        float a3 = tmp_m[6] < tmp_m[7] ? tmp_m[6] : tmp_m[7];
+        float b0 = a0 < a1 ? a0 : a1;
+        float b1 = a2 < a3 ? a2 : a3;
+        min_cost = b0 < b1 ? b0 : b1;
       }
       for (; k < num_histograms; ++k) {
         cost[k] += ic_row[k];
         if (cost[k] < min_cost) min_cost = cost[k];
       }
-      /* Keep lowest index on exact tie to match scalar `<`. */
       {
-        __m256d vmc = _mm256_set1_pd(min_cost);
+        __m256 vmc = _mm256_set1_ps(min_cost);
         int found = 0;
-        for (k = 0; k + 4 <= num_histograms; k += 4) {
-          int m = _mm256_movemask_pd(
-              _mm256_cmp_pd(_mm256_loadu_pd(&cost[k]), vmc, _CMP_EQ_OQ));
+        for (k = 0; k + 8 <= num_histograms; k += 8) {
+          int m = _mm256_movemask_ps(
+              _mm256_cmp_ps(_mm256_loadu_ps(&cost[k]), vmc, _CMP_EQ_OQ));
           if (m) {
             best_k = (uint8_t)(k + (size_t)__builtin_ctz((unsigned)m));
             found = 1;
@@ -166,19 +169,15 @@ static size_t FN(FindBlocks)(const DataType* data, const size_t length,
         }
         block_id[byte_ix] = best_k;
         if (byte_ix < prologue_length) {
-          block_switch_cost *= 0.77 + multiplier * (double)byte_ix;
+          block_switch_cost *= 0.77f + multiplier * (float)byte_ix;
         }
         {
-          __m256d vbsc = _mm256_set1_pd(block_switch_cost);
+          __m256 vbsc = _mm256_set1_ps(block_switch_cost);
           for (k = 0; k + 8 <= num_histograms; k += 8) {
-            __m256d c0 = _mm256_sub_pd(_mm256_loadu_pd(&cost[k]), vmc);
-            __m256d c1 = _mm256_sub_pd(_mm256_loadu_pd(&cost[k + 4]), vmc);
-            __m256d ge0 = _mm256_cmp_pd(c0, vbsc, _CMP_GE_OQ);
-            __m256d ge1 = _mm256_cmp_pd(c1, vbsc, _CMP_GE_OQ);
-            _mm256_storeu_pd(&cost[k], _mm256_blendv_pd(c0, vbsc, ge0));
-            _mm256_storeu_pd(&cost[k + 4], _mm256_blendv_pd(c1, vbsc, ge1));
-            switch_signal[ix + (k >> 3)] = (uint8_t)(
-                _mm256_movemask_pd(ge0) | (_mm256_movemask_pd(ge1) << 4));
+            __m256 c0 = _mm256_sub_ps(_mm256_loadu_ps(&cost[k]), vmc);
+            __m256 ge0 = _mm256_cmp_ps(c0, vbsc, _CMP_GE_OQ);
+            _mm256_storeu_ps(&cost[k], _mm256_blendv_ps(c0, vbsc, ge0));
+            switch_signal[ix + (k >> 3)] = (uint8_t)_mm256_movemask_ps(ge0);
           }
         }
       }
@@ -203,7 +202,7 @@ static size_t FN(FindBlocks)(const DataType* data, const size_t length,
     }
     /* More blocks for the beginning. */
     if (byte_ix < prologue_length) {
-      block_switch_cost *= 0.77 + multiplier * (double)byte_ix;
+      block_switch_cost *= 0.77f + multiplier * (float)byte_ix;
     }
     for (k = 0; k < num_histograms; ++k) {
       cost[k] -= min_cost;
@@ -524,11 +523,11 @@ static void FN(SplitByteVector)(MemoryManager* m,
     uint8_t* block_ids = BROTLI_ALLOC(m, uint8_t, length);
     size_t num_blocks = 0;
     const size_t bitmaplen = (num_histograms + 7) >> 3;
-    double* insert_cost = BROTLI_ALLOC(m, double, data_size * num_histograms);
-    double* cost = BROTLI_ALLOC(m, double, num_histograms);
+    float* insert_cost = BROTLI_ALLOC(m, float, data_size * num_histograms);
+    float* cost = BROTLI_ALLOC(m, float, num_histograms);
     uint8_t* switch_signal = BROTLI_ALLOC(m, uint8_t, length * bitmaplen);
     uint16_t* new_id = BROTLI_ALLOC(m, uint16_t, num_histograms);
-    const size_t iters = params->quality < HQ_ZOPFLIFICATION_QUALITY ? 3 : 10;
+    const size_t iters = params->quality < HQ_ZOPFLIFICATION_QUALITY ? 2 : 10;
     size_t i;
     if (BROTLI_IS_OOM(m) || BROTLI_IS_NULL(block_ids) ||
         BROTLI_IS_NULL(insert_cost) || BROTLI_IS_NULL(cost) ||

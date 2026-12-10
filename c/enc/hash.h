@@ -251,6 +251,17 @@ static BROTLI_INLINE size_t BackwardMatchLengthCode(const BackwardMatch* self) {
 /* MAX_NUM_MATCHES == 64 + MAX_TREE_SEARCH_DEPTH */
 #define MAX_NUM_MATCHES_H10 128
 
+#define HASHER() H12
+#define BUCKET_BITS 13
+#define SLOTS 32
+#define DICT_MAX_LEN 12
+#include "hash_zopfli_simd_inc.h"  /* NOLINT(build/include) */
+#undef DICT_MAX_LEN
+#undef SLOTS
+#undef BUCKET_BITS
+#undef HASHER
+#define MAX_NUM_MATCHES_H12 64
+
 /* For BUCKET_SWEEP_BITS == 0, enabling the dictionary lookup makes compression
    a little faster (0.5% - 1%) and it compresses 0.15% better on small text
    and HTML inputs. */
@@ -407,7 +418,7 @@ static BROTLI_INLINE size_t BackwardMatchLengthCode(const BackwardMatch* self) {
 #endif
 #define FOR_COMPOSITE_HASHERS(H) H(35) H(55) H(65)
 #define FOR_GENERIC_HASHERS(H) FOR_SIMPLE_HASHERS(H) FOR_COMPOSITE_HASHERS(H)
-#define FOR_ALL_HASHERS(H) FOR_GENERIC_HASHERS(H) H(10)
+#define FOR_ALL_HASHERS(H) FOR_GENERIC_HASHERS(H) H(10) H(12)
 
 typedef struct {
   HasherCommon common;

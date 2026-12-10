@@ -1127,7 +1127,7 @@ static BROTLI_BOOL EncodeData(
   }
 
   if (s->params.quality == ZOPFLIFICATION_QUALITY) {
-    BROTLI_DCHECK(s->params.hasher.type == 10);
+    BROTLI_DCHECK(s->params.hasher.type == 10 || s->params.hasher.type == 12);
     BrotliCreateZopfliBackwardReferences(m, bytes, wrapped_last_processed_pos,
         data, mask, literal_context_lut, &s->params,
         &s->hasher_, s->dist_cache_,

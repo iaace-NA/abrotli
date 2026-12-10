@@ -174,7 +174,10 @@ ShouldUseSimdHasher(const BrotliEncoderParams* params) {
 
 static BROTLI_INLINE void ChooseHasher(const BrotliEncoderParams* params,
                                        BrotliHasherParams* hparams) {
-  if (params->quality > 9) {
+  if (params->quality == ZOPFLIFICATION_QUALITY &&
+      params->size_hint > 0 && params->size_hint <= (2u << 20)) {
+    hparams->type = 12;
+  } else if (params->quality > 9) {
     hparams->type = 10;
   } else if (params->quality == 4 && params->size_hint >= (1 << 20)) {
     hparams->type = 54;
