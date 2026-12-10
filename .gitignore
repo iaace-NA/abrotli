@@ -18,3 +18,7 @@ __pycache__/
 *.txt.uncompressed
 *.br
 *.unbr
+
+# Node.js addon
+build/
+node_modules/

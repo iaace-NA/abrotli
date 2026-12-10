@@ -1,0 +1,60 @@
+{
+  "name": "abrotli",
+  "version": "1.2.0",
+  "description": "AVX2/AVX-512 optimized Brotli for Node.js: a node:zlib-compatible native addon (Node-API), built from source",
+  "license": "MIT",
+  "main": "./node/lib/index.js",
+  "module": "./node/lib/index.mjs",
+  "types": "./node/lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./node/lib/index.d.ts",
+      "import": "./node/lib/index.mjs",
+      "require": "./node/lib/index.js"
+    },
+    "./promises": {
+      "types": "./node/lib/promises.d.ts",
+      "import": "./node/lib/promises.mjs",
+      "require": "./node/lib/promises.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "binding.gyp",
+    "c/common/",
+    "c/dec/",
+    "c/enc/",
+    "c/include/",
+    "node/src/",
+    "node/lib/",
+    "node/tools/",
+    "node/README.md",
+    "LICENSE"
+  ],
+  "gypfile": true,
+  "scripts": {
+    "install": "node-gyp rebuild",
+    "test": "node node/tools/run-tests.js",
+    "test:all-isa": "node node/tools/test-all-isa.js",
+    "bench": "node node/bench/bench.js"
+  },
+  "engines": {
+    "node": ">=16.0.0"
+  },
+  "os": [
+    "linux",
+    "win32"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "keywords": [
+    "brotli",
+    "compression",
+    "zlib",
+    "avx2",
+    "avx512",
+    "napi",
+    "native"
+  ]
+}

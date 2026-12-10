@@ -213,8 +213,7 @@ static BROTLI_INLINE size_t FN(FindAllMatches)(
   const size_t short_match_max_backward =
       params->quality != HQ_ZOPFLIFICATION_QUALITY ? 16 : 64;
   size_t i;
-#if defined(__AVX512F__) && defined(__AVX512BW__) && \
-    (BROTLI_GNUC_HAS_BUILTIN(__builtin_clzll, 3, 4, 0) || defined(__clang__))
+#if defined(__AVX512F__) && defined(__AVX512BW__) && BROTLI_64_BITS
   if (BROTLI_PREDICT_TRUE(short_match_max_backward == 64 &&
                           cur_ix_masked >= 64 && max_backward >= 63)) {
     const __m512i b0 = _mm512_set1_epi8((char)data[cur_ix_masked]);
@@ -224,7 +223,7 @@ static BROTLI_INLINE size_t FN(FindAllMatches)(
     uint64_t m = ((uint64_t)_mm512_cmpeq_epi8_mask(v0, b0) &
                   (uint64_t)_mm512_cmpeq_epi8_mask(v1, b1)) & ~1ULL;
     while (m != 0 && best_len <= 2) {
-      uint32_t bit = 63u ^ (uint32_t)__builtin_clzll(m);
+      uint32_t bit = AbrotliBsr64(m);
       size_t backward = 64u - bit;
       size_t prev_ix = cur_ix_masked - backward;
       const size_t len = FindMatchLengthWithLimit(

@@ -154,7 +154,7 @@ static size_t FN(FindBlocks)(const DataType* data, const size_t length,
           __mmask16 m = _mm512_cmp_ps_mask(
               _mm512_loadu_ps(&cost[k]), vmc512, _CMP_EQ_OQ);
           if (m) {
-            best_k = (uint8_t)(k + (size_t)__builtin_ctz((unsigned)m));
+            best_k = (uint8_t)(k + (size_t)AbrotliCtz32((uint32_t)m));
             found = 1;
             break;
           }
@@ -235,7 +235,7 @@ static size_t FN(FindBlocks)(const DataType* data, const size_t length,
           int m = _mm256_movemask_ps(
               _mm256_cmp_ps(_mm256_loadu_ps(&cost[k]), vmc, _CMP_EQ_OQ));
           if (m) {
-            best_k = (uint8_t)(k + (size_t)__builtin_ctz((unsigned)m));
+            best_k = (uint8_t)(k + (size_t)AbrotliCtz32((uint32_t)m));
             found = 1;
             break;
           }

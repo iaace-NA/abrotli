@@ -880,7 +880,7 @@ static size_t ZopfliIterateFastQ11(size_t num_bytes, size_t position,
         }
 #endif
         while (hit_mask && best_len < max_len) {
-          const size_t j = (size_t)__builtin_ctz(hit_mask);
+          const size_t j = (size_t)AbrotliCtz32((uint32_t)hit_mask);
           const size_t backward = (size_t)dc16[j];
           const size_t prev_ix = pos - backward;
           hit_mask &= hit_mask - 1;
@@ -981,7 +981,7 @@ static size_t ZopfliIterateFastQ11(size_t num_bytes, size_t position,
                 float tmpc[8];
                 _mm256_storeu_ps(tmpc, vc);
                 while (mask) {
-                  unsigned b = (unsigned)__builtin_ctz(mask);
+                  unsigned b = (unsigned)AbrotliCtz32((uint32_t)mask);
                   size_t l = len + b;
                   mask &= mask - 1;
                   costs[i + l] = tmpc[b];
@@ -1110,7 +1110,7 @@ static BROTLI_INLINE size_t ComputeMinCopyLenSoA(
       __m256 vc = _mm256_loadu_ps(&costs[pos + len]);
       int mask = _mm256_movemask_ps(_mm256_cmp_ps(vc, vmc, _CMP_LE_OQ));
       if (mask != 0xFF) {
-        return len + (size_t)__builtin_ctz((unsigned)(~mask & 0xFF));
+        return len + (size_t)AbrotliCtz32((uint32_t)(~mask & 0xFF));
       }
       len += 8;
     }
@@ -1335,7 +1335,7 @@ static size_t BrotliZopfliComputeShortestPathFastQ10(
         }
 #endif
         while (hit_mask && best_len < max_len) {
-          const size_t j = (size_t)__builtin_ctz(hit_mask);
+          const size_t j = (size_t)AbrotliCtz32((uint32_t)hit_mask);
           const size_t backward = (size_t)dc16[j];
           const size_t prev_ix = pos - backward;
           hit_mask &= hit_mask - 1;
@@ -1433,7 +1433,7 @@ static size_t BrotliZopfliComputeShortestPathFastQ10(
                 float tmpc[8];
                 _mm256_storeu_ps(tmpc, vc);
                 while (mask) {
-                  unsigned b = (unsigned)__builtin_ctz(mask);
+                  unsigned b = (unsigned)AbrotliCtz32((uint32_t)mask);
                   size_t l = len + b;
                   mask &= mask - 1;
                   costs[i + l] = tmpc[b];

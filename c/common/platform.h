@@ -567,6 +567,31 @@ static BROTLI_INLINE uint32_t BrotliBsr32Msvc(uint32_t x) {
 #define BROTLI_BSR32 BrotliBsr32Msvc
 #endif /* __builtin_clz */
 
+/* abrotli: portable bit-scan helpers (GCC/Clang builtins, MSVC intrinsics). */
+/* Count trailing zeros of a non-zero 32-bit value (undefined for 0). */
+static BROTLI_INLINE uint32_t AbrotliCtz32(uint32_t x) {
+#if defined(_MSC_VER) && !defined(__clang__)
+  unsigned long idx;
+  _BitScanForward(&idx, (unsigned long)x);
+  return (uint32_t)idx;
+#else
+  return (uint32_t)__builtin_ctz(x);
+#endif
+}
+
+#if BROTLI_64_BITS
+/* Index of the highest set bit of a non-zero 64-bit value (63 - clz). */
+static BROTLI_INLINE uint32_t AbrotliBsr64(uint64_t x) {
+#if defined(_MSC_VER) && !defined(__clang__)
+  unsigned long idx;
+  _BitScanReverse64(&idx, (unsigned __int64)x);
+  return (uint32_t)idx;
+#else
+  return 63u ^ (uint32_t)__builtin_clzll(x);
+#endif
+}
+#endif /* BROTLI_64_BITS */
+
 /* Default brotli_alloc_func */
 BROTLI_COMMON_API void* BrotliDefaultAllocFunc(void* opaque, size_t size);
 

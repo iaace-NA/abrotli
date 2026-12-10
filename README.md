@@ -50,6 +50,54 @@ The brotli port in vcpkg is kept up to date by Microsoft team members and
 community contributors. If the version is out of date, please [create an issue
 or pull request](https://github.com/Microsoft/vcpkg) on the vcpkg repository.
 
+#### Node.js (abrotli native addon)
+
+abrotli ships as a zero-dependency Node.js package: a pure C Node-API (N-API v8)
+addon that is built from source by `node-gyp` when you install it from git, and
+that mirrors the Brotli API of `node:zlib`, so most code can switch by changing
+the import.
+
+    npm install git+https://github.com/iaace-NA/abrotli.git
+
+```js
+const { brotliCompressSync, brotliDecompressSync, constants } = require('abrotli');
+// ESM: import { brotliCompressSync } from 'abrotli';
+// Promises: import { brotliCompress } from 'abrotli/promises';
+
+const input = Buffer.from('hello '.repeat(1000));
+const packed = brotliCompressSync(input, { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } });
+console.log(brotliDecompressSync(packed).equals(input)); // true
+```
+
+- **Platforms:** Linux x64 and Windows 10/11 x64, Node.js 16 or newer, on a CPU
+  with AVX2 + BMI1 + BMI2. Linux is built and tested; the Windows sources pass
+  an MSVC-mode syntax check (clang-cl) but have not yet been built with MSVC.
+- **Build tools:** on Linux, GCC or Clang, `make` and Python 3. On Windows,
+  Visual Studio 2019/2022 with the "Desktop development with C++" workload, and
+  Python 3.
+- **API:** sync, callback and promise one-shot calls; `stream.Transform`
+  streams (`createBrotliCompress` / `createBrotliDecompress`) with `flush()`;
+  `params`, `maxOutputLength`, `chunkSize`, `flush` / `finishFlush` options;
+  the same error classes, codes and messages as `node:zlib`; TypeScript types;
+  CommonJS and ESM entry points. Async calls and stream chunks run on the libuv
+  threadpool, and the addon is safe to use from `worker_threads`.
+- **ISA variants:** one `node-gyp rebuild` produces `cpuid.node` (baseline
+  x86-64, reads CPUID and XCR0), `abrotli_avx2.node` and
+  `abrotli_avx512.node`. The AVX2 build is loaded by default, also on AVX-512
+  CPUs, where it measured as fast or slightly faster;
+  `ABROTLI_ISA=avx512` selects the AVX-512 build. `require('abrotli').isa`
+  reports the variant in use.
+- **Speed vs `node:zlib`** (Ryzen 7 9800X3D, Node.js 24, which bundles brotli
+  1.2.0): quality 10 and 11 compression 1.3-1.6x faster, decompression and
+  quality 4/5 compression on par (0.94-1.05x), async compression with 8
+  concurrent calls 1.13x faster. Full tables in
+  [node/README.md](node/README.md#benchmarks).
+
+`npm test` runs the Node test suite (interop with `node:zlib` in both
+directions, streams, errors, `worker_threads`); `npm run test:all-isa` runs it
+once per variant the CPU supports; `npm run bench` compares against `node:zlib`.
+See [node/README.md](node/README.md) for the full API.
+
 #### Bazel
 
 See [Bazel](https://www.bazel.build/)
@@ -63,6 +111,12 @@ The basic commands to build and install brotli are:
     $ cmake --build . --config Release --target install
 
 You can use other [CMake](https://cmake.org/) configuration.
+
+abrotli's SIMD code paths are chosen at compile time. `-DABROTLI_ENABLE_AVX2=ON`
+(the default) builds for AVX2 + BMI1/BMI2, and `-DABROTLI_ENABLE_AVX512=ON` adds
+AVX-512 (F/BW/VL/DQ, plus VBMI with GCC/Clang). Both options also work with
+MSVC on Windows x64, where they map to `/arch:AVX2` or `/arch:AVX512` (MSVC has
+no VBMI switch, so the VBMI decoder path is left out there).
 
 #### Python
 
