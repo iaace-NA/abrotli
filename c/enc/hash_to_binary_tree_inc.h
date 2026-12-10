@@ -213,6 +213,54 @@ static BROTLI_INLINE size_t FN(FindAllMatches)(
   const size_t short_match_max_backward =
       params->quality != HQ_ZOPFLIFICATION_QUALITY ? 16 : 64;
   size_t i;
+#if defined(__AVX2__) && defined(BROTLI_BSR32)
+  if (BROTLI_PREDICT_TRUE(short_match_max_backward == 64 &&
+                          cur_ix_masked >= 64 && max_backward >= 63)) {
+    /* Compare [cur_ix_masked - 32 .. cur_ix_masked - 1] first, then
+       [cur_ix_masked - 64 .. cur_ix_masked - 33] only if best_len <= 2. */
+    const __m256i b0 = _mm256_set1_epi8((char)data[cur_ix_masked]);
+    const __m256i b1 = _mm256_set1_epi8((char)data[cur_ix_masked + 1]);
+    __m256i v0 = _mm256_loadu_si256(
+        (const __m256i*)(const void*)(data + cur_ix_masked - 32));
+    __m256i v1 = _mm256_loadu_si256(
+        (const __m256i*)(const void*)(data + cur_ix_masked - 31));
+    uint32_t m = (uint32_t)_mm256_movemask_epi8(
+        _mm256_and_si256(_mm256_cmpeq_epi8(v0, b0), _mm256_cmpeq_epi8(v1, b1)));
+    while (m != 0 && best_len <= 2) {
+      uint32_t bit = BROTLI_BSR32(m);
+      size_t backward = 32u - bit;
+      size_t prev_ix = cur_ix_masked - backward;
+      const size_t len = FindMatchLengthWithLimit(
+          &data[prev_ix], &data[cur_ix_masked], max_length);
+      m ^= (1u << bit);
+      if (len > best_len) {
+        best_len = len;
+        InitBackwardMatch(matches++, backward, len);
+      }
+    }
+    if (best_len <= 2) {
+      v0 = _mm256_loadu_si256(
+          (const __m256i*)(const void*)(data + cur_ix_masked - 64));
+      v1 = _mm256_loadu_si256(
+          (const __m256i*)(const void*)(data + cur_ix_masked - 63));
+      m = (uint32_t)_mm256_movemask_epi8(
+          _mm256_and_si256(_mm256_cmpeq_epi8(v0, b0),
+                           _mm256_cmpeq_epi8(v1, b1))) & 0xFFFFFFFEu;
+      while (m != 0 && best_len <= 2) {
+        uint32_t bit = BROTLI_BSR32(m);
+        size_t backward = 64u - bit;
+        size_t prev_ix = cur_ix_masked - backward;
+        const size_t len = FindMatchLengthWithLimit(
+            &data[prev_ix], &data[cur_ix_masked], max_length);
+        m ^= (1u << bit);
+        if (len > best_len) {
+          best_len = len;
+          InitBackwardMatch(matches++, backward, len);
+        }
+      }
+    }
+  } else
+#endif
 #if defined(SUPPORTS_SSE_2) && defined(BROTLI_BSR32)
   if (BROTLI_PREDICT_TRUE(short_match_max_backward == 16 &&
                           cur_ix_masked >= 16 && max_backward >= 15)) {
