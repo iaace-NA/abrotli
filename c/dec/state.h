@@ -11,6 +11,7 @@
 
 #include "common/constants.h"
 #include "common/platform.h"
+#include "common/shared_dictionary_internal.h"
 #include <brotli/shared_dictionary.h>
 #include <brotli/decode.h>
 #include "bit_reader.h"
@@ -358,6 +359,20 @@ struct BrotliDecoderStateStruct {
 
   uint32_t trivial_literal_contexts[8];  /* 256 bits */
 
+  uint8_t* direct_output;
+  size_t direct_output_cap;
+  uint8_t* ctx_arena;
+  size_t ctx_arena_cap;
+  uint8_t* metablock_arena;
+  size_t metablock_arena_cap;
+  unsigned int direct_output_mode : 1;
+  unsigned int ctx_uses_heap : 1;
+  unsigned int has_custom_dict : 1;
+
+  uint8_t inline_ctx_buf[256];
+
+  const HuffmanCode* lit_ctx_htrees[64];
+
   union {
     BrotliMetablockHeaderArena header;
     BrotliMetablockBodyArena body;
@@ -377,6 +392,14 @@ BROTLI_INTERNAL BROTLI_BOOL BrotliDecoderHuffmanTreeGroupInit(
     BrotliDecoderState* s, HuffmanTreeGroup* group,
     brotli_reg_t alphabet_size_max, brotli_reg_t alphabet_size_limit,
     brotli_reg_t ntrees);
+BROTLI_INTERNAL BROTLI_BOOL BrotliDecoderAllocThreeHuffmanTreeGroups(
+    BrotliDecoderState* s,
+    brotli_reg_t lit_alpha_max, brotli_reg_t lit_alpha_limit,
+    brotli_reg_t lit_ntrees,
+    brotli_reg_t cmd_alpha_max, brotli_reg_t cmd_alpha_limit,
+    brotli_reg_t cmd_ntrees,
+    brotli_reg_t dist_alpha_max, brotli_reg_t dist_alpha_limit,
+    brotli_reg_t dist_ntrees);
 
 #define BROTLI_DECODER_ALLOC(S, L) S->alloc_func(S->memory_manager_opaque, L)
 

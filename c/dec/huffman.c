@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 
-#define BROTLI_REVERSE_BITS_MAX 8
+#define BROTLI_REVERSE_BITS_MAX 10
 
 #if defined(BROTLI_RBIT)
 #define BROTLI_REVERSE_BITS_BASE \
@@ -23,7 +23,7 @@ extern "C" {
 #else
 #define BROTLI_REVERSE_BITS_BASE 0
 static BROTLI_MODEL("small")
-uint8_t kReverseBits[1 << BROTLI_REVERSE_BITS_MAX] = {
+uint8_t kReverseBits[1 << 8] = {
   0x00, 0x80, 0x40, 0xC0, 0x20, 0xA0, 0x60, 0xE0,
   0x10, 0x90, 0x50, 0xD0, 0x30, 0xB0, 0x70, 0xF0,
   0x08, 0x88, 0x48, 0xC8, 0x28, 0xA8, 0x68, 0xE8,
@@ -69,7 +69,8 @@ static BROTLI_INLINE brotli_reg_t BrotliReverseBits(brotli_reg_t num) {
 #if defined(BROTLI_RBIT)
   return BROTLI_RBIT(num);
 #else
-  return kReverseBits[num];
+  return ((brotli_reg_t)kReverseBits[num & 0xFFu] << 2) |
+         ((brotli_reg_t)kReverseBits[num >> 8] >> 6);
 #endif
 }
 

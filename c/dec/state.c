@@ -102,9 +102,17 @@ BROTLI_BOOL BrotliDecoderStateInit(BrotliDecoderState* s,
   s->mtf_upper_bound = 63;
 
   s->compound_dictionary = NULL;
-  s->dictionary =
-      BrotliSharedDictionaryCreateInstance(alloc_func, free_func, opaque);
-  if (!s->dictionary) return BROTLI_FALSE;
+  s->dictionary = NULL;
+  s->has_custom_dict = 0;
+
+  s->direct_output = NULL;
+  s->direct_output_cap = 0;
+  s->direct_output_mode = 0;
+  s->ctx_arena = NULL;
+  s->ctx_arena_cap = 0;
+  s->ctx_uses_heap = 0;
+  s->metablock_arena = NULL;
+  s->metablock_arena_cap = 0;
 
   s->metadata_start_func = NULL;
   s->metadata_chunk_func = NULL;
@@ -144,12 +152,17 @@ void BrotliDecoderStateMetablockBegin(BrotliDecoderState* s) {
 }
 
 void BrotliDecoderStateCleanupAfterMetablock(BrotliDecoderState* s) {
-  BROTLI_DECODER_FREE(s, s->context_modes);
-  BROTLI_DECODER_FREE(s, s->context_map);
-  BROTLI_DECODER_FREE(s, s->dist_context_map);
-  BROTLI_DECODER_FREE(s, s->literal_hgroup.htrees);
-  BROTLI_DECODER_FREE(s, s->insert_copy_hgroup.htrees);
-  BROTLI_DECODER_FREE(s, s->distance_hgroup.htrees);
+  /* context_modes/context_map/dist_context_map and hgroups live in reusable
+     arenas (ctx_arena / inline_ctx_buf and metablock_arena) freed on cleanup. */
+  s->context_modes = NULL;
+  s->context_map = NULL;
+  s->dist_context_map = NULL;
+  s->literal_hgroup.htrees = NULL;
+  s->literal_hgroup.codes = NULL;
+  s->insert_copy_hgroup.htrees = NULL;
+  s->insert_copy_hgroup.codes = NULL;
+  s->distance_hgroup.htrees = NULL;
+  s->distance_hgroup.codes = NULL;
 }
 
 void BrotliDecoderStateCleanup(BrotliDecoderState* s) {
@@ -157,24 +170,89 @@ void BrotliDecoderStateCleanup(BrotliDecoderState* s) {
 
   BROTLI_DECODER_ON_FINISH(s);
 
-  BROTLI_DECODER_FREE(s, s->compound_dictionary);
-  BrotliSharedDictionaryDestroyInstance(s->dictionary);
-  s->dictionary = NULL;
-  BROTLI_DECODER_FREE(s, s->ringbuffer);
-  BROTLI_DECODER_FREE(s, s->block_type_trees);
+  if (s->compound_dictionary) {
+    BROTLI_DECODER_FREE(s, s->compound_dictionary);
+  }
+  if (s->dictionary) {
+    BrotliSharedDictionaryDestroyInstance(s->dictionary);
+    s->dictionary = NULL;
+  }
+  if (!s->direct_output_mode && s->ringbuffer) {
+    BROTLI_DECODER_FREE(s, s->ringbuffer);
+  } else {
+    s->ringbuffer = NULL;
+  }
+  if (s->block_type_trees) {
+    BROTLI_DECODER_FREE(s, s->block_type_trees);
+  }
+  if (s->ctx_arena) {
+    BROTLI_DECODER_FREE(s, s->ctx_arena);
+  }
+  if (s->metablock_arena) {
+    BROTLI_DECODER_FREE(s, s->metablock_arena);
+  }
+}
+
+static size_t HuffmanTreeGroupBytes(
+    brotli_reg_t alphabet_size_limit, brotli_reg_t ntrees,
+    size_t extra_slack, size_t entry_bytes) {
+  const size_t max_table_size = alphabet_size_limit + extra_slack;
+  const size_t code_size = entry_bytes * ntrees * max_table_size;
+  const size_t htree_size = sizeof(HuffmanCode*) * ntrees;
+  /* Keep 8-byte alignment for pointers + entries. */
+  return (code_size + htree_size + 7u) & ~(size_t)7u;
+}
+
+static void SetupHuffmanTreeGroupInSlice(
+    HuffmanTreeGroup* group, HuffmanCode** p,
+    brotli_reg_t alphabet_size_max, brotli_reg_t alphabet_size_limit,
+    brotli_reg_t ntrees) {
+  group->alphabet_size_max = (uint16_t)alphabet_size_max;
+  group->alphabet_size_limit = (uint16_t)alphabet_size_limit;
+  group->num_htrees = (uint16_t)ntrees;
+  group->htrees = p;
+  group->codes = (HuffmanCode*)(&p[ntrees]);
+}
+
+BROTLI_BOOL BrotliDecoderAllocThreeHuffmanTreeGroups(
+    BrotliDecoderState* s,
+    brotli_reg_t lit_alpha_max, brotli_reg_t lit_alpha_limit,
+    brotli_reg_t lit_ntrees,
+    brotli_reg_t cmd_alpha_max, brotli_reg_t cmd_alpha_limit,
+    brotli_reg_t cmd_ntrees,
+    brotli_reg_t dist_alpha_max, brotli_reg_t dist_alpha_limit,
+    brotli_reg_t dist_ntrees) {
+  /* lit: 8-bit root (376), cmd: 9-bit root fused uint64 (640 * 8B),
+     dist: 8-bit root (376). */
+  const size_t b0 = HuffmanTreeGroupBytes(lit_alpha_limit, lit_ntrees, 376, sizeof(HuffmanCode));
+  const size_t b1 = HuffmanTreeGroupBytes(cmd_alpha_limit, cmd_ntrees, 640, sizeof(uint64_t));
+  const size_t b2 = HuffmanTreeGroupBytes(dist_alpha_limit, dist_ntrees, 376, sizeof(HuffmanCode));
+  const size_t total = b0 + b1 + b2;
+  if (total > s->metablock_arena_cap) {
+    uint8_t* next = (uint8_t*)BROTLI_DECODER_ALLOC(s, total);
+    if (!next) return BROTLI_FALSE;
+    if (s->metablock_arena) BROTLI_DECODER_FREE(s, s->metablock_arena);
+    s->metablock_arena = next;
+    s->metablock_arena_cap = total;
+  }
+  SetupHuffmanTreeGroupInSlice(
+      &s->literal_hgroup, (HuffmanCode**)(void*)s->metablock_arena,
+      lit_alpha_max, lit_alpha_limit, lit_ntrees);
+  SetupHuffmanTreeGroupInSlice(
+      &s->insert_copy_hgroup, (HuffmanCode**)(void*)(s->metablock_arena + b0),
+      cmd_alpha_max, cmd_alpha_limit, cmd_ntrees);
+  SetupHuffmanTreeGroupInSlice(
+      &s->distance_hgroup, (HuffmanCode**)(void*)(s->metablock_arena + b0 + b1),
+      dist_alpha_max, dist_alpha_limit, dist_ntrees);
+  return BROTLI_TRUE;
 }
 
 BROTLI_BOOL BrotliDecoderHuffmanTreeGroupInit(BrotliDecoderState* s,
     HuffmanTreeGroup* group, brotli_reg_t alphabet_size_max,
     brotli_reg_t alphabet_size_limit, brotli_reg_t ntrees) {
-  /* 376 = 256 (1-st level table) + 4 + 7 + 15 + 31 + 63 (2-nd level mix-tables)
-     This number is discovered "unlimited" "enough" calculator; it is actually
-     a wee bigger than required in several cases (especially for alphabets with
-     less than 16 symbols). */
   const size_t max_table_size = alphabet_size_limit + 376;
   const size_t code_size = sizeof(HuffmanCode) * ntrees * max_table_size;
   const size_t htree_size = sizeof(HuffmanCode*) * ntrees;
-  /* Pointer alignment is, hopefully, wider than sizeof(HuffmanCode). */
   HuffmanCode** p = (HuffmanCode**)BROTLI_DECODER_ALLOC(s,
       code_size + htree_size);
   group->alphabet_size_max = (uint16_t)alphabet_size_max;

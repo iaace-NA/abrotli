@@ -12,6 +12,10 @@
 #include "common/constants.h"
 #include "common/platform.h"
 
+#if defined(__BMI2__) && BROTLI_64_BITS
+#include <immintrin.h>
+#endif
+
 #if defined(__cplusplus) || defined(c_plusplus)
 extern "C" {
 #endif
@@ -31,6 +35,16 @@ static BROTLI_INLINE brotli_reg_t BitMask(brotli_reg_t n) {
   } else {
     return kBrotliBitMask[n];
   }
+}
+
+static BROTLI_INLINE brotli_reg_t BrotliMaskBits(brotli_reg_t val,
+                                                 brotli_reg_t n) {
+#if defined(__BMI2__) && BROTLI_64_BITS
+  if (!BROTLI_IS_CONSTANT(n)) {
+    return (brotli_reg_t)_bzhi_u64((uint64_t)val, (unsigned)n);
+  }
+#endif
+  return val & BitMask(n);
 }
 
 typedef struct {
@@ -224,7 +238,7 @@ static BROTLI_INLINE brotli_reg_t BrotliGet16BitsUnmasked(
 static BROTLI_INLINE brotli_reg_t BrotliGetBits(
     BrotliBitReader* const br, brotli_reg_t n_bits) {
   BrotliFillBitWindow(br, n_bits);
-  return BrotliGetBitsUnmasked(br) & BitMask(n_bits);
+  return BrotliMaskBits(BrotliGetBitsUnmasked(br), n_bits);
 }
 
 /* Tries to peek the specified amount of bits. Returns BROTLI_FALSE, if there
@@ -236,7 +250,7 @@ static BROTLI_INLINE BROTLI_BOOL BrotliSafeGetBits(
       return BROTLI_FALSE;
     }
   }
-  *val = BrotliGetBitsUnmasked(br) & BitMask(n_bits);
+  *val = BrotliMaskBits(BrotliGetBitsUnmasked(br), n_bits);
   return BROTLI_TRUE;
 }
 
@@ -271,7 +285,7 @@ static BROTLI_INLINE void BrotliBitReaderUnload(BrotliBitReader* br) {
 static BROTLI_INLINE void BrotliTakeBits(BrotliBitReader* const br,
                                          brotli_reg_t n_bits,
                                          brotli_reg_t* val) {
-  *val = BrotliGetBitsUnmasked(br) & BitMask(n_bits);
+  *val = BrotliMaskBits(BrotliGetBitsUnmasked(br), n_bits);
   BROTLI_LOG(("[BrotliTakeBits]  %d %d %d val: %6x\n",
               (int)BrotliBitReaderGetAvailIn(br), (int)br->bit_pos_,
               (int)n_bits, (int)*val));

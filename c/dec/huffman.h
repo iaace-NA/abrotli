@@ -26,7 +26,8 @@ extern "C" {
 
 #define BROTLI_HUFFMAN_MAX_CODE_LENGTH_CODE_LENGTH 5
 
-#if ((defined(BROTLI_TARGET_ARMV7) || defined(BROTLI_TARGET_ARMV8_32)) && \
+#if ((defined(BROTLI_TARGET_ARMV7) || defined(BROTLI_TARGET_ARMV8_32) || \
+      (defined(BROTLI_TARGET_X64) && BROTLI_LITTLE_ENDIAN)) && \
   BROTLI_GNUC_HAS_ATTRIBUTE(aligned, 2, 7, 0))
 #define BROTLI_HUFFMAN_CODE_FAST_LOAD
 #endif
@@ -75,7 +76,8 @@ typedef BROTLI_ALIGNED(4) uint32_t HuffmanCode;
 
 static BROTLI_INLINE HuffmanCode ConstructHuffmanCode(const uint8_t bits,
     const uint16_t value) {
-  return (HuffmanCode) ((value & 0xFFFF) << 16) | (bits & 0xFF);
+  return (HuffmanCode)(((uint32_t)(value & 0xFFFFu) << 16) |
+                       (uint32_t)(bits & 0xFFu));
 }
 
 #define BROTLI_HC_MARK_TABLE_FOR_FAST_LOAD(H) uint32_t __fastload_##H = (*H)
