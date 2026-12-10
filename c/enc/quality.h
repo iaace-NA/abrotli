@@ -165,7 +165,8 @@ ShouldUseSimdHasher(const BrotliEncoderParams* params) {
   }
   int max_quality = BROTLI_MAX_RECOMMENDED_SIMD_QUALITY;
 
-  if (params->simd_hasher == BROTLI_SIMD_HASHER_ENABLE) {
+  if (params->simd_hasher == BROTLI_SIMD_HASHER_ENABLE ||
+      params->size_hint >= (4u << 20)) {
     max_quality = BROTLI_MAX_SIMD_QUALITY;
   }
   return TO_BROTLI_BOOL(params->quality <= max_quality);
@@ -199,8 +200,8 @@ static BROTLI_INLINE void ChooseHasher(const BrotliEncoderParams* params,
     /* TODO(eustas): often previous setting (H6) is faster and denser; consider
                      adding an option to use it. */
 #if defined(BROTLI_MAX_SIMD_QUALITY)
-    hparams->type =
-        ShouldUseSimdHasher(params) ? (params->hasher_opt ? 59 : 58) : 5;
+    hparams->type = ShouldUseSimdHasher(params) ?
+        ((params->hasher_opt && params->quality <= 7) ? 59 : 58) : 5;
 #else
     hparams->type = 5;
 #endif

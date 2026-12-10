@@ -219,46 +219,108 @@ static BROTLI_INLINE void FN(FindLongestMatch)(
   {
     const uint8_t tag = hash & TAG_HASH_MASK;
     const size_t head = (num[key] + 1) & self->block_mask_;
-    uint64_t matches =
-        GetMatchingTagMask(self->block_size_ / 16, tag, tag_bucket, head);
-    /* Mask off any matches from uninitialized tags. */
-    uint16_t n = 65535 - num[key];
-    uint64_t block_has_unused_slots = self->block_size_ > n;
-    uint64_t mask = (block_has_unused_slots << (n & (64 - 1))) - 1;
-    matches &= mask;
-    for (; matches > 0; matches &= (matches - 1)) {
-      const size_t rb_index =
-          (head + (size_t)BROTLI_TZCNT64(matches)) & self->block_mask_;
-      size_t prev_ix = bucket[rb_index];
-      const size_t backward = cur_ix - prev_ix;
-      if (BROTLI_PREDICT_FALSE(backward > max_backward)) {
-        break;
+    const uint16_t n = (uint16_t)(65535 - num[key]);
+    if (self->block_size_ <= 64) {
+      uint64_t matches =
+          GetMatchingTagMask(self->block_size_ / 16, tag, tag_bucket, head);
+      /* Mask off any matches from uninitialized tags. */
+      uint64_t block_has_unused_slots = self->block_size_ > n;
+      uint64_t mask = (block_has_unused_slots << (n & (64 - 1))) - 1;
+      matches &= mask;
+      for (; matches > 0; matches &= (matches - 1)) {
+        const size_t rb_index =
+            (head + (size_t)BROTLI_TZCNT64(matches)) & self->block_mask_;
+        size_t prev_ix = bucket[rb_index];
+        const size_t backward = cur_ix - prev_ix;
+        if (BROTLI_PREDICT_FALSE(backward > max_backward)) {
+          break;
+        }
+        prev_ix &= ring_buffer_mask;
+        if (cur_ix_masked + best_len > ring_buffer_mask) {
+          break;
+        }
+        if (prev_ix + best_len > ring_buffer_mask ||
+            /* compare 4 bytes ending at best_len + 1 */
+            BrotliUnalignedRead32(&data[cur_ix_masked + best_len - 3]) !=
+                BrotliUnalignedRead32(&data[prev_ix + best_len - 3])) {
+          continue;
+        }
+        {
+          const size_t len = FindMatchLengthWithLimit(&data[prev_ix],
+                                                      &data[cur_ix_masked],
+                                                      max_length);
+          if (len >= 4) {
+            score_t score = BackwardReferenceScore(len, backward);
+            if (best_score < score) {
+              best_score = score;
+              best_len = len;
+              out->len = best_len;
+              out->distance = backward;
+              out->score = best_score;
+            }
+          }
+        }
       }
-      prev_ix &= ring_buffer_mask;
-      if (cur_ix_masked + best_len > ring_buffer_mask) {
-        break;
+    } else {
+      const size_t nchunks = self->block_size_ >> 6;
+      const size_t chunk_mask = nchunks - 1;
+      const size_t valid_n =
+          (size_t)n < self->block_size_ ? (size_t)n : self->block_size_;
+      const size_t start_chunk = head >> 6;
+      const size_t shift = head & 63;
+      uint64_t raw[4];
+      size_t c;
+      int stop = 0;
+      for (c = 0; c < nchunks; ++c) {
+        raw[c] = GetMatchingTagMask64(tag, tag_bucket + (c << 6));
       }
-      if (prev_ix + best_len > ring_buffer_mask ||
-          /* compare 4 bytes ending at best_len + 1 */
-          BrotliUnalignedRead32(&data[cur_ix_masked + best_len - 3]) !=
-              BrotliUnalignedRead32(&data[prev_ix + best_len - 3])) {
-        continue;
-      }
-      {
-        const size_t len = FindMatchLengthWithLimit(&data[prev_ix],
-                                                    &data[cur_ix_masked],
-                                                    max_length);
-        if (len >= 4) {
-          /* Comparing for >= 3 does not change the semantics, but just saves
-             for a few unnecessary binary logarithms in backward reference
-             score, since we are not interested in such short matches. */
-          score_t score = BackwardReferenceScore(len, backward);
-          if (best_score < score) {
-            best_score = score;
-            best_len = len;
-            out->len = best_len;
-            out->distance = backward;
-            out->score = best_score;
+      for (c = 0; c < nchunks && !stop; ++c) {
+        const size_t offset = c << 6;
+        if (offset >= valid_n) break;
+        {
+          const size_t c0 = (start_chunk + c) & chunk_mask;
+          uint64_t matches = raw[c0];
+          if (shift != 0) {
+            const size_t c1 = (c0 + 1) & chunk_mask;
+            matches = (matches >> shift) | (raw[c1] << (64 - shift));
+          }
+          if (offset + 64 > valid_n) {
+            matches &= ((uint64_t)1 << (valid_n - offset)) - 1;
+          }
+          for (; matches > 0; matches &= (matches - 1)) {
+            const size_t rb_index =
+                (head + offset + (size_t)BROTLI_TZCNT64(matches)) &
+                self->block_mask_;
+            size_t prev_ix = bucket[rb_index];
+            const size_t backward = cur_ix - prev_ix;
+            if (BROTLI_PREDICT_FALSE(backward > max_backward)) {
+              stop = 1;
+              break;
+            }
+            prev_ix &= ring_buffer_mask;
+            if (cur_ix_masked + best_len > ring_buffer_mask) {
+              stop = 1;
+              break;
+            }
+            if (prev_ix + best_len > ring_buffer_mask ||
+                BrotliUnalignedRead32(&data[cur_ix_masked + best_len - 3]) !=
+                    BrotliUnalignedRead32(&data[prev_ix + best_len - 3])) {
+              continue;
+            }
+            {
+              const size_t len = FindMatchLengthWithLimit(
+                  &data[prev_ix], &data[cur_ix_masked], max_length);
+              if (len >= 4) {
+                score_t score = BackwardReferenceScore(len, backward);
+                if (best_score < score) {
+                  best_score = score;
+                  best_len = len;
+                  out->len = best_len;
+                  out->distance = backward;
+                  out->score = best_score;
+                }
+              }
+            }
           }
         }
       }

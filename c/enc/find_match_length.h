@@ -11,7 +11,7 @@
 
 #include "common/platform.h"
 
-#if defined(__AVX2__)
+#if defined(__AVX2__) || defined(__AVX512F__)
 #include <immintrin.h>
 #endif
 
@@ -26,6 +26,32 @@ static BROTLI_INLINE size_t FindMatchLengthWithLimit(const uint8_t* s1,
                                                      size_t limit) {
   const uint8_t *s1_orig = s1;
 #if defined(__AVX2__)
+  /* Check the first 32 bytes with AVX2 so short matches (< 32 bytes) avoid
+     64-byte ZMM loads and cache-line splits. */
+  if (limit >= 32) {
+    __m256i v1 = _mm256_loadu_si256((const __m256i*)(const void*)s1);
+    __m256i v2 = _mm256_loadu_si256((const __m256i*)(const void*)s2);
+    uint32_t eq = (uint32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(v1, v2));
+    uint32_t diff = ~eq;
+    if (diff != 0) {
+      return (size_t)BROTLI_TZCNT64((uint64_t)diff);
+    }
+    s1 += 32;
+    s2 += 32;
+    limit -= 32;
+  }
+#if defined(__AVX512F__) && defined(__AVX512BW__)
+  for (; limit >= 64; limit -= 64) {
+    __m512i v1 = _mm512_loadu_si512((const void*)s1);
+    __m512i v2 = _mm512_loadu_si512((const void*)s2);
+    uint64_t diff = ~(uint64_t)_mm512_cmpeq_epi8_mask(v1, v2);
+    if (diff != 0) {
+      return (size_t)(s1 - s1_orig) + (size_t)BROTLI_TZCNT64(diff);
+    }
+    s1 += 64;
+    s2 += 64;
+  }
+#endif
   for (; limit >= 32; limit -= 32) {
     __m256i v1 = _mm256_loadu_si256((const __m256i*)(const void*)s1);
     __m256i v2 = _mm256_loadu_si256((const __m256i*)(const void*)s2);

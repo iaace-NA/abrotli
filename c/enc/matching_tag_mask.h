@@ -13,10 +13,68 @@
 #endif
 
 
+static BROTLI_INLINE uint64_t GetMatchingTagMask64(
+    const uint8_t tag, const uint8_t* BROTLI_RESTRICT tag_bucket) {
+#if defined(__AVX512F__) && defined(__AVX512BW__)
+  const __m512i vt = _mm512_set1_epi8((char)tag);
+  const __m512i vb = _mm512_loadu_si512((const void*)tag_bucket);
+  return (uint64_t)_mm512_cmpeq_epi8_mask(vb, vt);
+#elif defined(__AVX2__)
+  const __m256i vt = _mm256_set1_epi8((char)tag);
+  const __m256i b0 = _mm256_loadu_si256((const __m256i*)(const void*)tag_bucket);
+  const __m256i b1 =
+      _mm256_loadu_si256((const __m256i*)(const void*)(tag_bucket + 32));
+  const uint64_t m0 =
+      (uint32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(b0, vt));
+  const uint64_t m1 =
+      (uint32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(b1, vt));
+  return m0 | (m1 << 32);
+#elif defined(SUPPORTS_SSE_2)
+  const __m128i vt = _mm_set1_epi8((char)tag);
+  const __m128i b0 = _mm_loadu_si128((const __m128i*)(const void*)tag_bucket);
+  const __m128i b1 =
+      _mm_loadu_si128((const __m128i*)(const void*)(tag_bucket + 16));
+  const __m128i b2 =
+      _mm_loadu_si128((const __m128i*)(const void*)(tag_bucket + 32));
+  const __m128i b3 =
+      _mm_loadu_si128((const __m128i*)(const void*)(tag_bucket + 48));
+  uint64_t m = (uint64_t)(uint32_t)_mm_movemask_epi8(_mm_cmpeq_epi8(b0, vt));
+  m |= (uint64_t)(uint32_t)_mm_movemask_epi8(_mm_cmpeq_epi8(b1, vt)) << 16;
+  m |= (uint64_t)(uint32_t)_mm_movemask_epi8(_mm_cmpeq_epi8(b2, vt)) << 32;
+  m |= (uint64_t)(uint32_t)_mm_movemask_epi8(_mm_cmpeq_epi8(b3, vt)) << 48;
+  return m;
+#else
+  uint64_t matches = 0;
+  size_t i;
+  for (i = 0; i < 64; ++i) {
+    if (tag_bucket[i] == tag) matches |= ((uint64_t)1 << i);
+  }
+  return matches;
+#endif
+}
+
 static BROTLI_INLINE uint64_t GetMatchingTagMask(
     size_t chunk_count, const uint8_t tag,
     const uint8_t* BROTLI_RESTRICT tag_bucket, const size_t head) {
   uint64_t matches = 0;
+#if defined(__AVX512F__) && defined(__AVX512BW__)
+  if (chunk_count == 4) {
+    return BrotliRotateRight64(GetMatchingTagMask64(tag, tag_bucket), head);
+  }
+#endif
+#if defined(__AVX2__)
+  if (chunk_count == 2) {
+    const __m256i vt = _mm256_set1_epi8((char)tag);
+    const __m256i vb =
+        _mm256_loadu_si256((const __m256i*)(const void*)tag_bucket);
+    const uint32_t m =
+        (uint32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(vb, vt));
+    return BrotliRotateRight32(m, head);
+  }
+  if (chunk_count == 4) {
+    return BrotliRotateRight64(GetMatchingTagMask64(tag, tag_bucket), head);
+  }
+#endif
 #if defined(SUPPORTS_SSE_2)
   const __m128i comparison_mask = _mm_set1_epi8((char)tag);
   size_t i;

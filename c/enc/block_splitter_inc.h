@@ -121,7 +121,88 @@ static size_t FN(FindBlocks)(const DataType* data, const size_t length,
     static const size_t prologue_length = 2000;
     static const float multiplier = 0.07f / 2000.0f;
     size_t k;
-#if defined(__AVX2__)
+#if defined(__AVX512F__)
+    {
+      const float* BROTLI_RESTRICT ic_row = &insert_cost[insert_cost_ix];
+      uint8_t best_k = 0;
+      __m512 vmin512 = _mm512_set1_ps(1e30f);
+      for (k = 0; k + 16 <= num_histograms; k += 16) {
+        __m512 vc = _mm512_add_ps(_mm512_loadu_ps(&cost[k]),
+                                  _mm512_loadu_ps(&ic_row[k]));
+        _mm512_storeu_ps(&cost[k], vc);
+        vmin512 = _mm512_min_ps(vmin512, vc);
+      }
+      min_cost = _mm512_reduce_min_ps(vmin512);
+      for (; k + 8 <= num_histograms; k += 8) {
+        __m256 vc = _mm256_add_ps(_mm256_loadu_ps(&cost[k]),
+                                  _mm256_loadu_ps(&ic_row[k]));
+        _mm256_storeu_ps(&cost[k], vc);
+        float tmp_m[8];
+        _mm256_storeu_ps(tmp_m, vc);
+        for (size_t t = 0; t < 8; ++t) {
+          if (tmp_m[t] < min_cost) min_cost = tmp_m[t];
+        }
+      }
+      for (; k < num_histograms; ++k) {
+        cost[k] += ic_row[k];
+        if (cost[k] < min_cost) min_cost = cost[k];
+      }
+      {
+        __m512 vmc512 = _mm512_set1_ps(min_cost);
+        int found = 0;
+        for (k = 0; k + 16 <= num_histograms; k += 16) {
+          __mmask16 m = _mm512_cmp_ps_mask(
+              _mm512_loadu_ps(&cost[k]), vmc512, _CMP_EQ_OQ);
+          if (m) {
+            best_k = (uint8_t)(k + (size_t)__builtin_ctz((unsigned)m));
+            found = 1;
+            break;
+          }
+        }
+        if (!found) {
+          for (; k < num_histograms; ++k) {
+            if (cost[k] == min_cost) {
+              best_k = (uint8_t)k;
+              break;
+            }
+          }
+        }
+        block_id[byte_ix] = best_k;
+        if (byte_ix < prologue_length) {
+          block_switch_cost *= 0.77f + multiplier * (float)byte_ix;
+        }
+        {
+          __m512 vbsc512 = _mm512_set1_ps(block_switch_cost);
+          for (k = 0; k + 16 <= num_histograms; k += 16) {
+            __m512 c0 = _mm512_sub_ps(_mm512_loadu_ps(&cost[k]), vmc512);
+            __mmask16 ge = _mm512_cmp_ps_mask(c0, vbsc512, _CMP_GE_OQ);
+            _mm512_storeu_ps(&cost[k], _mm512_mask_mov_ps(c0, ge, vbsc512));
+            switch_signal[ix + (k >> 3)] = (uint8_t)(ge & 0xFFu);
+            switch_signal[ix + (k >> 3) + 1] = (uint8_t)((unsigned)ge >> 8);
+          }
+        }
+        {
+          __m256 vmc = _mm256_set1_ps(min_cost);
+          __m256 vbsc = _mm256_set1_ps(block_switch_cost);
+          for (; k + 8 <= num_histograms; k += 8) {
+            __m256 c0 = _mm256_sub_ps(_mm256_loadu_ps(&cost[k]), vmc);
+            __m256 ge0 = _mm256_cmp_ps(c0, vbsc, _CMP_GE_OQ);
+            _mm256_storeu_ps(&cost[k], _mm256_blendv_ps(c0, vbsc, ge0));
+            switch_signal[ix + (k >> 3)] = (uint8_t)_mm256_movemask_ps(ge0);
+          }
+        }
+      }
+      for (; k < num_histograms; ++k) {
+        cost[k] -= min_cost;
+        if (cost[k] >= block_switch_cost) {
+          const uint8_t mask = (uint8_t)(1u << (k & 7));
+          cost[k] = block_switch_cost;
+          BROTLI_DCHECK((k >> 3) < bitmap_len);
+          switch_signal[ix + (k >> 3)] |= mask;
+        }
+      }
+    }
+#elif defined(__AVX2__)
     {
       const float* BROTLI_RESTRICT ic_row = &insert_cost[insert_cost_ix];
       uint8_t best_k = 0;
