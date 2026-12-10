@@ -16,6 +16,7 @@ Unified cross-host CPU benchmarks (`bench_suite` via `dlopen`) comparing upstrea
 | Ryzen 9 9950X3D | CPU | 8T, 16T, 32T | 16 cores / 32 threads, 128 MiB L3, Linux 7.0, GCC 13.3 (`iaace@bbs-home2`) |
 | Ryzen AI Max+ 395 | CPU | 8T, 16T, 32T | 16 cores / 32 threads, 64 MiB L3, 128 GB LPDDR5X, Linux 7.0, GCC 15.2 (`iaace@mega`) |
 | Ryzen 9 5950X | CPU | 8T, 16T, 32T | 16 cores / 32 threads, 64 MiB L3, Linux 7.0, GCC 13.3, Zen 3 — AVX2 only (`iaace@offload`) |
+| Core Ultra 7 270K Plus | CPU | 8T, 10T | 10 cores / 10 threads (no SMT), 36 MiB L3, 19 GB RAM, Linux 7.0, GCC 13.3, no AVX-512 — AVX2 only (`iaace@lol-backend-lite`, shared host with background load) |
 
 ## Corpora
 
@@ -91,6 +92,15 @@ Unified cross-host CPU benchmarks (`bench_suite` via `dlopen`) comparing upstrea
 | Ryzen 9 5950X | `match-v5-new` | q9 | 1087.5 @16T | 1058.9 @32T (0.97x) | — | 101.4 / 91.0 |
 | Ryzen 9 5950X | `match-v5-new` | q10 | 76.1 @32T | 150.3 @32T (1.98x) | — | 63.1 / 53.1 |
 | Ryzen 9 5950X | `match-v5-new` | q11 | 17.0 @32T | 41.0 @32T (2.41x) | — | 21.4 / 17.2 |
+| Core Ultra 7 270K Plus | `silesia` | q9 | 61.5 @10T | 82.2 @10T (1.34x) | — | 68.6 / 54.8 |
+| Core Ultra 7 270K Plus | `silesia` | q10 | 6.6 @10T | 9.3 @10T (1.43x) | — | 41.0 / 29.9 |
+| Core Ultra 7 270K Plus | `silesia` | q11 | 3.4 @8T | 5.4 @8T (1.58x) | — | 20.3 / 15.1 |
+| Core Ultra 7 270K Plus | `json-batch` | q9 | 890.0 @10T | 811.1 @10T (0.91x) | — | 91.9 / 94.3 |
+| Core Ultra 7 270K Plus | `json-batch` | q10 | 43.5 @10T | 73.5 @10T (1.69x) | — | 63.6 / 56.7 |
+| Core Ultra 7 270K Plus | `json-batch` | q11 | 13.2 @10T | 20.4 @10T (1.55x) | — | 26.6 / 22.5 |
+| Core Ultra 7 270K Plus | `match-v5-new` | q9 | 1092.1 @10T | 1049.5 @10T (0.96x) | — | 101.4 / 91.0 |
+| Core Ultra 7 270K Plus | `match-v5-new` | q10 | 54.6 @10T | 97.2 @10T (1.78x) | — | 63.1 / 53.1 |
+| Core Ultra 7 270K Plus | `match-v5-new` | q11 | 15.5 @10T | 25.1 @10T (1.62x) | — | 21.4 / 17.2 |
 
 ## Compression Results by Corpus
 
@@ -109,6 +119,8 @@ Unified cross-host CPU benchmarks (`bench_suite` via `dlopen`) comparing upstrea
 | Ryzen 9 5950X | 8 | 43.71 / 60.20 / — | 5.42 / 8.15 / — | 2.60 / 4.36 / — | **1.51x** |
 | Ryzen 9 5950X | 16 | 49.13 / 64.27 / — | 5.50 / 8.29 / — | 2.62 / 4.39 / — | **1.51x** |
 | Ryzen 9 5950X | 32 | 50.05 / 64.21 / — | 5.54 / 8.34 / — | 2.62 / 4.41 / — | **1.51x** |
+| Core Ultra 7 270K Plus | 8 | 60.89 / 79.76 / — | 6.46 / 9.09 / — | 3.41 / 5.38 / — | **1.41x** |
+| Core Ultra 7 270K Plus | 10 | 61.51 / 82.20 / — | 6.56 / 9.35 / — | 3.39 / 5.33 / — | **1.43x** |
 
 ### Compression — `web`
 
@@ -125,6 +137,8 @@ Unified cross-host CPU benchmarks (`bench_suite` via `dlopen`) comparing upstrea
 | Ryzen 9 5950X | 8 | 199.65 / 202.52 / — | 20.22 / 31.69 / — | 8.48 / 14.27 / — | **1.57x** |
 | Ryzen 9 5950X | 16 | 184.69 / 181.65 / — | 21.02 / 33.64 / — | 9.18 / 14.89 / — | **1.60x** |
 | Ryzen 9 5950X | 32 | 185.12 / 188.46 / — | 19.98 / 31.28 / — | 8.45 / 14.05 / — | **1.57x** |
+| Core Ultra 7 270K Plus | 8 | 293.15 / 278.06 / — | 26.03 / 39.91 / — | 12.50 / 17.89 / — | **1.53x** |
+| Core Ultra 7 270K Plus | 10 | 285.13 / 276.13 / — | 26.71 / 40.69 / — | 10.81 / 17.90 / — | **1.52x** |
 
 ### Compression — `match-v4`
 
@@ -141,6 +155,8 @@ Unified cross-host CPU benchmarks (`bench_suite` via `dlopen`) comparing upstrea
 | Ryzen 9 5950X | 8 | 376.81 / 367.98 / — | 23.91 / 41.17 / — | 7.67 / 13.08 / — | **1.72x** |
 | Ryzen 9 5950X | 16 | 816.42 / 728.75 / — | 45.66 / 79.69 / — | 14.68 / 25.40 / — | **1.75x** |
 | Ryzen 9 5950X | 32 | 714.15 / 852.79 / — | 54.66 / 99.56 / — | 16.65 / 34.86 / — | **1.82x** |
+| Core Ultra 7 270K Plus | 8 | 691.63 / 646.98 / — | 33.56 / 55.93 / — | 11.86 / 16.86 / — | **1.67x** |
+| Core Ultra 7 270K Plus | 10 | 830.06 / 756.60 / — | 40.16 / 67.03 / — | 14.18 / 20.36 / — | **1.67x** |
 
 ### Compression — `match-v5`
 
@@ -157,6 +173,8 @@ Unified cross-host CPU benchmarks (`bench_suite` via `dlopen`) comparing upstrea
 | Ryzen 9 5950X | 8 | 438.13 / 460.87 / — | 27.55 / 48.88 / — | 6.63 / 12.93 / — | **1.77x** |
 | Ryzen 9 5950X | 16 | 912.58 / 801.41 / — | 52.78 / 94.31 / — | 12.68 / 24.99 / — | **1.79x** |
 | Ryzen 9 5950X | 32 | 273.47 / 768.48 / — | 61.87 / 119.29 / — | 14.13 / 33.44 / — | **1.93x** |
+| Core Ultra 7 270K Plus | 8 | 776.63 / 720.47 / — | 38.99 / 66.22 / — | 10.64 / 17.14 / — | **1.70x** |
+| Core Ultra 7 270K Plus | 10 | 928.18 / 838.29 / — | 46.00 / 78.74 / — | 12.69 / 20.56 / — | **1.71x** |
 
 ### Compression — `json-batch`
 
@@ -173,6 +191,8 @@ Unified cross-host CPU benchmarks (`bench_suite` via `dlopen`) comparing upstrea
 | Ryzen 9 5950X | 8 | 461.31 / 482.33 / — | 25.75 / 44.82 / — | 6.91 / 12.89 / — | **1.74x** |
 | Ryzen 9 5950X | 16 | 770.99 / 777.55 / — | 49.26 / 87.70 / — | 13.27 / 24.83 / — | **1.78x** |
 | Ryzen 9 5950X | 32 | 564.82 / 135.51 / — | 59.94 / 113.60 / — | 14.92 / 33.94 / — | **1.90x** |
+| Core Ultra 7 270K Plus | 8 | 739.61 / 690.96 / — | 36.57 / 61.42 / — | 11.04 / 16.97 / — | **1.68x** |
+| Core Ultra 7 270K Plus | 10 | 890.00 / 811.13 / — | 43.48 / 73.48 / — | 13.19 / 20.42 / — | **1.69x** |
 
 ### Compression — `match-v5-new`
 
@@ -189,6 +209,8 @@ Unified cross-host CPU benchmarks (`bench_suite` via `dlopen`) comparing upstrea
 | Ryzen 9 5950X | 8 | 597.90 / 546.92 / — | 32.81 / 59.66 / — | 8.01 / 15.79 / — | **1.82x** |
 | Ryzen 9 5950X | 16 | 1087.55 / 976.73 / — | 62.83 / 115.61 / — | 15.41 / 30.23 / — | **1.84x** |
 | Ryzen 9 5950X | 32 | 743.45 / 1058.93 / — | 76.07 / 150.25 / — | 17.02 / 41.00 / — | **1.98x** |
+| Core Ultra 7 270K Plus | 8 | 919.45 / 882.08 / — | 46.06 / 80.97 / — | 12.97 / 20.89 / — | **1.76x** |
+| Core Ultra 7 270K Plus | 10 | 1092.09 / 1049.47 / — | 54.57 / 97.16 / — | 15.49 / 25.13 / — | **1.78x** |
 
 ## Decompression: Best Multi-Thread Summary (`8T+`)
 
@@ -230,6 +252,15 @@ Unified cross-host CPU benchmarks (`bench_suite` via `dlopen`) comparing upstrea
 | Ryzen 9 5950X | `match-v5-new` | q9 | 30,241.2 @16T | 35,561.0 @16T (+17.6%) | — |
 | Ryzen 9 5950X | `match-v5-new` | q10 | 29,179.6 @16T | 44,559.3 @32T (+52.7%) | — |
 | Ryzen 9 5950X | `match-v5-new` | q11 | 30,656.3 @16T | 46,345.6 @32T (+51.2%) | — |
+| Core Ultra 7 270K Plus | `silesia` | q9 | 2,429.3 @8T | 2,688.9 @8T (+10.7%) | — |
+| Core Ultra 7 270K Plus | `silesia` | q10 | 1,892.3 @8T | 2,167.4 @10T (+14.5%) | — |
+| Core Ultra 7 270K Plus | `silesia` | q11 | 2,002.2 @8T | 2,269.1 @8T (+13.3%) | — |
+| Core Ultra 7 270K Plus | `json-batch` | q9 | 17,140.2 @10T | 19,671.7 @10T (+14.8%) | — |
+| Core Ultra 7 270K Plus | `json-batch` | q10 | 16,063.5 @10T | 16,536.8 @10T (+2.9%) | — |
+| Core Ultra 7 270K Plus | `json-batch` | q11 | 16,684.5 @10T | 17,867.0 @10T (+7.1%) | — |
+| Core Ultra 7 270K Plus | `match-v5-new` | q9 | 23,780.0 @10T | 26,954.3 @10T (+13.3%) | — |
+| Core Ultra 7 270K Plus | `match-v5-new` | q10 | 22,876.2 @10T | 24,124.4 @10T (+5.5%) | — |
+| Core Ultra 7 270K Plus | `match-v5-new` | q11 | 24,410.4 @10T | 26,084.6 @10T (+6.9%) | — |
 
 ## Decompression Results by Corpus
 
@@ -248,6 +279,8 @@ Unified cross-host CPU benchmarks (`bench_suite` via `dlopen`) comparing upstrea
 | Ryzen 9 5950X | 8 | 2,003.5 / 2,287.4 / — | 1,522.8 / 1,748.0 / — | 1,626.1 / 1,828.9 / — | **+14.8%** |
 | Ryzen 9 5950X | 16 | 1,951.2 / 2,262.0 / — | 1,546.5 / 1,765.8 / — | 1,635.4 / 1,804.4 / — | **+14.2%** |
 | Ryzen 9 5950X | 32 | 2,012.6 / 2,276.8 / — | 1,554.0 / 1,747.8 / — | 1,671.1 / 1,841.5 / — | **+12.5%** |
+| Core Ultra 7 270K Plus | 8 | 2,429.3 / 2,688.9 / — | 1,892.3 / 2,159.5 / — | 2,002.2 / 2,269.1 / — | **+14.1%** |
+| Core Ultra 7 270K Plus | 10 | 2,426.9 / 2,681.3 / — | 1,874.8 / 2,167.4 / — | 1,995.6 / 2,262.1 / — | **+15.6%** |
 
 ### Decompression — `web`
 
@@ -264,6 +297,8 @@ Unified cross-host CPU benchmarks (`bench_suite` via `dlopen`) comparing upstrea
 | Ryzen 9 5950X | 8 | 5,314.4 / 5,950.9 / — | 4,728.4 / 5,670.9 / — | 5,164.4 / 6,026.1 / — | **+19.9%** |
 | Ryzen 9 5950X | 16 | 5,674.4 / 6,459.5 / — | 4,698.0 / 5,764.8 / — | 5,536.9 / 6,167.3 / — | **+22.7%** |
 | Ryzen 9 5950X | 32 | 5,147.8 / 5,162.3 / — | 4,634.2 / 5,101.4 / — | 4,842.0 / 5,212.2 / — | **+10.1%** |
+| Core Ultra 7 270K Plus | 8 | 7,121.8 / 8,611.0 / — | 6,440.5 / 7,238.0 / — | 6,647.0 / 7,896.4 / — | **+12.4%** |
+| Core Ultra 7 270K Plus | 10 | 6,533.2 / 8,245.4 / — | 5,422.4 / 6,906.1 / — | 6,721.7 / 8,234.7 / — | **+27.4%** |
 
 ### Decompression — `match-v4`
 
@@ -280,6 +315,8 @@ Unified cross-host CPU benchmarks (`bench_suite` via `dlopen`) comparing upstrea
 | Ryzen 9 5950X | 8 | 9,180.3 / 10,389.3 / — | 8,308.7 / 8,729.6 / — | 8,696.5 / 9,183.8 / — | **+5.1%** |
 | Ryzen 9 5950X | 16 | 17,731.6 / 20,892.9 / — | 15,658.8 / 16,853.7 / — | 16,872.7 / 17,634.8 / — | **+7.6%** |
 | Ryzen 9 5950X | 32 | 2,726.5 / 2,056.8 / — | 20,972.4 / 22,042.3 / — | 21,779.9 / 22,893.0 / — | **+5.1%** |
+| Core Ultra 7 270K Plus | 8 | 11,272.9 / 12,806.9 / — | 10,095.9 / 10,427.0 / — | 10,657.0 / 11,286.5 / — | **+3.3%** |
+| Core Ultra 7 270K Plus | 10 | 13,958.9 / 16,105.6 / — | 12,727.1 / 13,227.3 / — | 13,334.3 / 14,060.5 / — | **+3.9%** |
 
 ### Decompression — `match-v5`
 
@@ -296,6 +333,8 @@ Unified cross-host CPU benchmarks (`bench_suite` via `dlopen`) comparing upstrea
 | Ryzen 9 5950X | 8 | 12,075.3 / 14,184.7 / — | 12,238.3 / 13,243.9 / — | 11,153.1 / 13,962.6 / — | **+8.2%** |
 | Ryzen 9 5950X | 16 | 23,486.5 / 28,387.2 / — | 23,761.5 / 25,801.2 / — | 25,193.3 / 27,093.8 / — | **+8.6%** |
 | Ryzen 9 5950X | 32 | 28,380.9 / 2,873.0 / — | 28,920.1 / 3,098.8 / — | 26,227.4 / 35,788.2 / — | **-89.3%** |
+| Core Ultra 7 270K Plus | 8 | 15,793.1 / 17,846.3 / — | 15,251.0 / 15,895.3 / — | 16,029.8 / 16,319.9 / — | **+4.2%** |
+| Core Ultra 7 270K Plus | 10 | 19,569.4 / 22,123.0 / — | 18,748.8 / 19,494.4 / — | 19,547.5 / 20,483.1 / — | **+4.0%** |
 
 ### Decompression — `json-batch`
 
@@ -312,6 +351,8 @@ Unified cross-host CPU benchmarks (`bench_suite` via `dlopen`) comparing upstrea
 | Ryzen 9 5950X | 8 | 11,316.0 / 12,830.7 / — | 10,711.4 / 11,394.3 / — | 10,900.7 / 11,969.5 / — | **+6.4%** |
 | Ryzen 9 5950X | 16 | 22,015.5 / 26,221.8 / — | 15,187.4 / 22,005.4 / — | 12,516.8 / 23,068.7 / — | **+44.9%** |
 | Ryzen 9 5950X | 32 | 6,533.2 / 3,746.7 / — | 27,545.0 / 29,434.7 / — | 24,842.5 / 30,894.8 / — | **+6.9%** |
+| Core Ultra 7 270K Plus | 8 | 13,444.7 / 15,346.3 / — | 12,748.3 / 13,125.6 / — | 13,329.1 / 14,130.3 / — | **+3.0%** |
+| Core Ultra 7 270K Plus | 10 | 17,140.2 / 19,671.7 / — | 16,063.5 / 16,536.8 / — | 16,684.5 / 17,867.0 / — | **+2.9%** |
 
 ### Decompression — `match-v5-new`
 
@@ -328,3 +369,5 @@ Unified cross-host CPU benchmarks (`bench_suite` via `dlopen`) comparing upstrea
 | Ryzen 9 5950X | 8 | 15,982.0 / 18,155.1 / — | 15,645.5 / 16,816.2 / — | 16,534.8 / 17,638.9 / — | **+7.5%** |
 | Ryzen 9 5950X | 16 | 30,241.2 / 35,561.0 / — | 29,179.6 / 32,700.4 / — | 30,656.3 / 33,830.8 / — | **+12.1%** |
 | Ryzen 9 5950X | 32 | 26,381.0 / 3,783.7 / — | 27,131.7 / 44,559.3 / — | 27,878.4 / 46,345.6 / — | **+64.2%** |
+| Core Ultra 7 270K Plus | 8 | 19,097.2 / 21,792.0 / — | 18,804.7 / 19,490.6 / — | 19,811.1 / 21,046.5 / — | **+3.6%** |
+| Core Ultra 7 270K Plus | 10 | 23,780.0 / 26,954.3 / — | 22,876.2 / 24,124.4 / — | 24,410.4 / 26,084.6 / — | **+5.5%** |
