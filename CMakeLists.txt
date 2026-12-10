@@ -46,6 +46,7 @@ option(BUILD_SHARED_LIBS "Build shared libraries" ON)
 set(BROTLI_BUILD_TOOLS ON CACHE BOOL "Build/install CLI tools")
 set(BROTLI_BUILD_FOR_PACKAGE OFF CACHE BOOL "Build/install both shared and static libraries")
 option(ABROTLI_ENABLE_AVX2 "Enable AVX2/BMI2 flags on x86_64 GCC/Clang" ON)
+option(ABROTLI_ENABLE_AVX512 "Enable AVX-512 (F/BW/VL/DQ/VBMI) flags on x86_64 GCC/Clang" OFF)
 
 if (BROTLI_BUILD_FOR_PACKAGE AND NOT BUILD_SHARED_LIBS)
   message(FATAL_ERROR "Both BROTLI_BUILD_FOR_PACKAGE and BUILD_SHARED_LIBS are set")
@@ -172,12 +173,23 @@ endforeach()  # BROTLI_xxx_LIBRARIES
 target_link_libraries(brotlidec brotlicommon)
 target_link_libraries(brotlienc brotlicommon)
 
-if (ABROTLI_ENABLE_AVX2 AND
-    CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$" AND
+if (CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$" AND
     CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-  target_compile_options(brotlienc PRIVATE -mavx2 -mbmi -mbmi2)
-  if (BROTLI_BUILD_FOR_PACKAGE)
-    target_compile_options(brotlienc-static PRIVATE -mavx2 -mbmi -mbmi2)
+  if (ABROTLI_ENABLE_AVX2)
+    target_compile_options(brotlidec PRIVATE -mavx2 -mbmi -mbmi2)
+    target_compile_options(brotlienc PRIVATE -mavx2 -mbmi -mbmi2)
+    if (BROTLI_BUILD_FOR_PACKAGE)
+      target_compile_options(brotlidec-static PRIVATE -mavx2 -mbmi -mbmi2)
+      target_compile_options(brotlienc-static PRIVATE -mavx2 -mbmi -mbmi2)
+    endif()
+  endif()
+  if (ABROTLI_ENABLE_AVX512)
+    target_compile_options(brotlidec PRIVATE -mavx512f -mavx512bw -mavx512vl -mavx512dq -mavx512vbmi)
+    target_compile_options(brotlienc PRIVATE -mavx512f -mavx512bw -mavx512vl -mavx512dq -mavx512vbmi)
+    if (BROTLI_BUILD_FOR_PACKAGE)
+      target_compile_options(brotlidec-static PRIVATE -mavx512f -mavx512bw -mavx512vl -mavx512dq -mavx512vbmi)
+      target_compile_options(brotlienc-static PRIVATE -mavx512f -mavx512bw -mavx512vl -mavx512dq -mavx512vbmi)
+    endif()
   endif()
 endif()
 
