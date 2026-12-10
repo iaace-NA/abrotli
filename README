@@ -1,15 +1,12 @@
-BROTLI DATA COMPRESSION LIBRARY
+ABROTLI: AVX2 / AVX-512 OPTIMIZED BROTLI FOR X86-64
 
-Brotli is a generic-purpose lossless compression algorithm that compresses data
-using a combination of a modern variant of the LZ77 algorithm, Huffman coding
-and 2nd order context modeling, with a compression ratio comparable to the best
-currently available general-purpose compression methods. It is similar in speed
-with deflate but offers more dense compression.
-
-The specification of the Brotli Compressed Data Format is defined in RFC 7932
+abrotli is a performance fork of Google's Brotli (https://github.com/google/brotli)
+that adds AVX2 + BMI2 and AVX-512 code paths to the Brotli encoder and decoder,
+and ships a Node.js package with a node:zlib-compatible API. It reads and writes
+standard Brotli streams, as specified in RFC 7932:
 https://datatracker.ietf.org/doc/html/rfc7932
 
-Brotli is open-sourced under the MIT License, see the LICENSE file.
+abrotli is open-sourced under the MIT License, see the LICENSE file.
 
-Brotli mailing list:
-https://groups.google.com/g/brotli
+See README.md for build instructions, requirements and benchmarks.
+Repository: https://github.com/iaace-NA/abrotli

@@ -100,8 +100,11 @@ Unlike `node:zlib`, whose callback functions quietly treat a `null` input as emp
 
 ### Metadata
 
-- `constants`: every `BROTLI_*` key of `zlib.constants`, with the same values, plus abrotli-only encoder
-  parameters (`BROTLI_PARAM_STREAM_OFFSET` = 9, `BROTLI_PARAM_SIMD_HASHER` = 12, `BROTLI_PARAM_HASHER_OPT` = 13, ...).
+- `constants`: every `BROTLI_*` key of `zlib.constants`, with the same values, plus the encoder
+  parameters that are newer than the Brotli release bundled with Node.js (`BROTLI_PARAM_STREAM_OFFSET` = 9,
+  `BROTLI_PARAM_BASE64_MODE` = 10, `BROTLI_PARAM_MAX_BASE64_REGIONS` = 11, `BROTLI_PARAM_SIMD_HASHER` = 12,
+  `BROTLI_PARAM_HASHER_OPT` = 13, `BROTLI_PARAM_MIN_BASE64_REGION_LEN` = 14) and the
+  `BROTLI_SIMD_HASHER_*` values.
 - `isa`: `'avx2'` or `'avx512'`.
 - `version`: the abrotli library version, e.g. `'1.2.0'`.
 - `cpuFeatures`: `{ avx2, bmi1, bmi2, osYmm, avx512f, avx512bw, avx512vl, avx512dq, avx512vbmi, osZmm }` booleans.

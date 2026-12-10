@@ -1011,7 +1011,7 @@ static napi_value MakeConstants(napi_env env) {
   K(BROTLI_PARAM_LARGE_WINDOW);
   K(BROTLI_PARAM_NPOSTFIX);
   K(BROTLI_PARAM_NDIRECT);
-  /* abrotli-only encoder parameters. */
+  /* Encoder parameters newer than the Brotli release bundled with Node.js. */
   K(BROTLI_PARAM_STREAM_OFFSET);
   K(BROTLI_PARAM_BASE64_MODE);
   K(BROTLI_PARAM_MAX_BASE64_REGIONS);

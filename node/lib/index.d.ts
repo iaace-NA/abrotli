@@ -56,7 +56,7 @@ export function brotliDecompressAsync(buffer: InputType, options?: BrotliOptions
 export function createBrotliCompress(options?: BrotliOptions): BrotliCompress;
 export function createBrotliDecompress(options?: BrotliOptions): BrotliDecompress;
 
-/** Every BROTLI_* key of zlib.constants (same values) plus abrotli-only parameters. */
+/** Every BROTLI_* key of zlib.constants (same values) plus newer encoder parameters (BROTLI_PARAM_STREAM_OFFSET and up). */
 export const constants: { readonly [name: string]: number } & {
   readonly BROTLI_OPERATION_PROCESS: number;
   readonly BROTLI_OPERATION_FLUSH: number;
