@@ -56,6 +56,7 @@ if (process.arch !== 'x64') {
 }
 
 const cpuid = require(addonPath('cpuid'));
+const pin = require(addonPath('pin'));
 const isa = selectIsa(cpuid);
 const binding = require(addonPath(`abrotli_${isa}`));
 
@@ -65,6 +66,7 @@ if (binding.isa !== isa) {
 
 module.exports = {
   binding,
+  pin,
   isa,
   cpuFeatures: Object.freeze({ ...cpuid.features }),
 };

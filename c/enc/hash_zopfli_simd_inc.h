@@ -111,17 +111,6 @@ static BROTLI_INLINE uint32_t FN(TagMatchMask)(
   const __m256i vt = _mm256_set1_epi8((char)tag);
   const __m256i vb = _mm256_loadu_si256((const __m256i*)(const void*)bucket_tags);
   return (uint32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(vb, vt));
-#elif defined(SUPPORTS_SSE_2) && (SLOTS == 32)
-  const __m128i vt = _mm_set1_epi8((char)tag);
-  const __m128i b0 = _mm_loadu_si128((const __m128i*)(const void*)bucket_tags);
-  const __m128i b1 = _mm_loadu_si128((const __m128i*)(const void*)(bucket_tags + 16));
-  uint32_t m0 = (uint32_t)_mm_movemask_epi8(_mm_cmpeq_epi8(b0, vt));
-  uint32_t m1 = (uint32_t)_mm_movemask_epi8(_mm_cmpeq_epi8(b1, vt));
-  return m0 | (m1 << 16);
-#elif defined(SUPPORTS_SSE_2) && (SLOTS == 16)
-  const __m128i vt = _mm_set1_epi8((char)tag);
-  const __m128i b0 = _mm_loadu_si128((const __m128i*)(const void*)bucket_tags);
-  return (uint32_t)_mm_movemask_epi8(_mm_cmpeq_epi8(b0, vt));
 #else
   uint32_t mask = 0;
   size_t i;

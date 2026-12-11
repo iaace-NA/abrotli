@@ -4,7 +4,7 @@
 const { Transform, finished: eos } = require('stream');
 const { Buffer, kMaxLength } = require('buffer');
 const { types, inspect } = require('util');
-const { binding, isa, cpuFeatures } = require('./loader');
+const { binding, pin, isa, cpuFeatures } = require('./loader');
 
 const constants = binding.constants;
 const {
@@ -89,7 +89,7 @@ function parseOptions(opts) {
   if (opts == null) opts = {};
   else if (typeof opts !== 'object') throw invalidArgType('options', 'of type object', opts);
   const chunkSize = rangeOrDefault(opts.chunkSize, 'options.chunkSize',
-    kMinChunk, Infinity, kDefaultChunk);
+    kMinChunk, 0xFFFFFFFF, kDefaultChunk);
   const flush = rangeOrDefault(opts.flush, 'options.flush',
     BROTLI_OPERATION_PROCESS, BROTLI_OPERATION_EMIT_METADATA, BROTLI_OPERATION_PROCESS);
   const finishFlush = rangeOrDefault(opts.finishFlush, 'options.finishFlush',
@@ -125,6 +125,20 @@ function validateCallback(callback) {
   }
 }
 
+function prepareAsyncInput(input) {
+  const ab = ArrayBuffer.isView(input) ? input.buffer : input;
+  if (ab && (ab.resizable || ab.growable)) {
+    input = ArrayBuffer.isView(input)
+      ? Buffer.from(new Uint8Array(input.buffer, input.byteOffset, input.byteLength))
+      : Buffer.from(new Uint8Array(ab));
+  }
+  const handle = pin.pin(input);
+  return {
+    input,
+    release: () => pin.release(handle),
+  };
+}
+
 // --- one-shot API -----------------------------------------------------------
 
 function brotliCompressSync(buffer, opts) {
@@ -145,9 +159,18 @@ function brotliCompress(buffer, opts, callback) {
     opts = {};
   }
   validateCallback(callback);
-  const input = toInput(buffer);
+  const rawInput = toInput(buffer);
   const o = parseOptions(opts);
-  binding.compress(input, o.params, o.maxOutputLength, callback);
+  const { input, release } = prepareAsyncInput(rawInput);
+  try {
+    binding.compress(input, o.params, o.maxOutputLength, (err, res) => {
+      release();
+      callback(err, res);
+    });
+  } catch (err) {
+    release();
+    throw err;
+  }
 }
 
 function brotliDecompress(buffer, opts, callback) {
@@ -156,9 +179,18 @@ function brotliDecompress(buffer, opts, callback) {
     opts = {};
   }
   validateCallback(callback);
-  const input = toInput(buffer);
+  const rawInput = toInput(buffer);
   const o = parseOptions(opts);
-  binding.decompress(input, o.params, o.maxOutputLength, callback);
+  const { input, release } = prepareAsyncInput(rawInput);
+  try {
+    binding.decompress(input, o.params, o.maxOutputLength, (err, res) => {
+      release();
+      callback(err, res);
+    });
+  } catch (err) {
+    release();
+    throw err;
+  }
 }
 
 function brotliCompressAsync(buffer, opts) {
@@ -181,6 +213,10 @@ for (let op = 0; op <= BROTLI_OPERATION_EMIT_METADATA; op++) kFlushBuffers[op] =
 
 class BrotliBase extends Transform {
   constructor(opts, encode) {
+    if (opts && typeof opts === 'object' && opts.maxOutputLength !== undefined) {
+      throw makeError(TypeError, 'ERR_INVALID_ARG_VALUE',
+        'The property "options.maxOutputLength" is not supported for streams');
+    }
     const o = parseOptions(opts);
     super({ autoDestroy: true, ...(opts || {}) });
     this._encode = encode;
@@ -203,7 +239,9 @@ class BrotliBase extends Transform {
       return;
     }
     this.bytesWritten += chunk.byteLength;
+    const { input, release } = prepareAsyncInput(chunk);
     const done = (err, out, streamEnded) => {
+      release();
       if (this.destroyed) {
         this._closeHandle();
         return;
@@ -217,8 +255,13 @@ class BrotliBase extends Transform {
       if (out.length) this.push(out);
       cb();
     };
-    if (this._encode) handle.process(chunk, op, done, this._chunkSize);
-    else handle.process(chunk, done, this._chunkSize);
+    try {
+      if (this._encode) handle.process(input, op, done, this._chunkSize);
+      else handle.process(input, done, this._chunkSize);
+    } catch (err) {
+      release();
+      throw err;
+    }
   }
 
   _transform(chunk, encoding, cb) {

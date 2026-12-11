@@ -283,32 +283,6 @@ static BROTLI_INLINE size_t FN(FindAllMatches)(
     }
   } else
 #endif
-#if defined(SUPPORTS_SSE_2) && defined(BROTLI_BSR32)
-  if (BROTLI_PREDICT_TRUE(short_match_max_backward == 16 &&
-                          cur_ix_masked >= 16 && max_backward >= 15)) {
-    /* Compare bytes at [cur_ix_masked - 16 .. cur_ix_masked - 1] in parallel,
-       then scan hits from highest bit (smallest backward distance) down. */
-    __m128i v0 = _mm_loadu_si128((const __m128i*)(const void*)(data + cur_ix_masked - 16));
-    __m128i v1 = _mm_loadu_si128((const __m128i*)(const void*)(data + cur_ix_masked - 15));
-    __m128i b0 = _mm_set1_epi8((char)data[cur_ix_masked]);
-    __m128i b1 = _mm_set1_epi8((char)data[cur_ix_masked + 1]);
-    uint32_t m = (uint32_t)_mm_movemask_epi8(
-        _mm_and_si128(_mm_cmpeq_epi8(v0, b0), _mm_cmpeq_epi8(v1, b1))) & 0xFFFEu;
-    while (m != 0 && best_len <= 2) {
-      uint32_t bit = BROTLI_BSR32(m);
-      size_t backward = 16u - bit;
-      size_t prev_ix = cur_ix_masked - backward;
-      const size_t len =
-          FindMatchLengthWithLimit(&data[prev_ix], &data[cur_ix_masked],
-                                   max_length);
-      m ^= (1u << bit);
-      if (len > best_len) {
-        best_len = len;
-        InitBackwardMatch(matches++, backward, len);
-      }
-    }
-  } else
-#endif
   {
     size_t stop =
         cur_ix < short_match_max_backward ? 0 : cur_ix - short_match_max_backward;

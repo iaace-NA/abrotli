@@ -439,6 +439,7 @@ static BROTLI_INLINE void HasherInit(Hasher* hasher) {
   hasher->common.extra[2] = NULL;
   hasher->common.extra[3] = NULL;
   hasher->common.base64_regions = NULL;
+  hasher->common.num_base64_regions = 0;
 }
 
 static BROTLI_INLINE void DestroyHasher(MemoryManager* m, Hasher* hasher) {

@@ -1,6 +1,7 @@
 {
-  # Builds three Node-API addons into build/Release/:
+  # Builds four addons into build/Release/:
   #   cpuid.node          baseline x86-64, CPU/OS feature detection
+  #   pin.node            baseline x86-64, V8 BackingStore pin for async inputs
   #   abrotli_avx2.node   abrotli + bindings, AVX2 + BMI1/2
   #   abrotli_avx512.node abrotli + bindings, AVX2 + BMI1/2 + AVX-512
   # node/lib/loader.js picks the variant at load time.
@@ -23,6 +24,11 @@
     {
       'target_name': 'cpuid',
       'sources': ['node/src/cpuid.c'],
+      'include_dirs': ['c'],
+    },
+    {
+      'target_name': 'pin',
+      'sources': ['node/src/pin.cc'],
     },
     {
       'target_name': 'abrotli_avx2',

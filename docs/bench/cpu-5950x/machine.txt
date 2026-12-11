@@ -1,7 +1,7 @@
 === hostname ===
-offload
+amd-ryzen-9-5950x
 === uname -a ===
-Linux offload 7.0.0-44-generic #44~24.04.1-Ubuntu SMP PREEMPT_DYNAMIC Tue Nov 10 20:33:11 UTC 2 x86_64 x86_64 x86_64 GNU/Linux
+Linux amd-ryzen-9-5950x 7.0.0-44-generic #44~24.04.1-Ubuntu SMP PREEMPT_DYNAMIC Tue Nov 10 20:33:11 UTC 2 x86_64 x86_64 x86_64 GNU/Linux
 === lscpu ===
 Architecture:                            x86_64
 CPU op-mode(s):                          32-bit, 64-bit

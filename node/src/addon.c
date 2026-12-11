@@ -13,8 +13,12 @@
                           .close()
      constants, version, isa
    input:  Buffer / TypedArray / DataView / ArrayBuffer (strings are converted
-           in JS). Inputs are read in place, never copied; async calls hold a
-           reference to the input until the work completes.
+           in JS). Inputs are read in place, never copied (except resizable /
+           growable ArrayBuffers, which JS copies); async calls hold a JS
+           reference and pin the V8 BackingStore via pin.node until work
+           completes. Do not detach, transfer or resize the input until an
+           async call completes: the memory stays valid, but the result is
+           undefined.
    params: null or a Uint32Array of [key, value, key, value, ...].
    Outputs are malloc'ed and handed to V8 as external buffers. */
 
@@ -488,6 +492,19 @@ static napi_value OutToBuffer(napi_env env, OutBuf* out, size_t copy_max) {
   return st == napi_ok ? buf : NULL;
 }
 
+static napi_value PendingOrOomError(napi_env env) {
+  bool pending = false;
+  napi_value err = NULL;
+  if (napi_is_exception_pending(env, &pending) == napi_ok && pending &&
+      napi_get_and_clear_last_exception(env, &err) == napi_ok && err) {
+    return err;
+  }
+  {
+    ErrInfo oom = {E_OOM, 0, 0};
+    return MakeError(env, &oom);
+  }
+}
+
 /* ------------------------------------------------------------------------ */
 /* One-shot jobs (sync and async).                                            */
 
@@ -638,7 +655,12 @@ static void JobComplete(napi_env env, napi_status status, void* data) {
     } else {
       napi_get_null(env, &argv[0]);
       argv[1] = OutToBuffer(env, &j->out, ABROTLI_ASYNC_COPY_MAX);
-      if (argv[1]) napi_call_function(env, global, cb, 2, argv, NULL);
+      if (argv[1]) {
+        napi_call_function(env, global, cb, 2, argv, NULL);
+      } else {
+        argv[0] = PendingOrOomError(env);
+        napi_call_function(env, global, cb, 1, argv, NULL);
+      }
     }
   }
   JobFree(env, j);
@@ -861,8 +883,13 @@ static void CoderComplete(napi_env env, napi_status status, void* data) {
     } else {
       napi_get_null(env, &argv[0]);
       argv[1] = OutToBuffer(env, &c->out, ABROTLI_ASYNC_COPY_MAX);
-      napi_get_boolean(env, c->finished != 0, &argv[2]);
-      call = argv[1] != NULL ? 3 : 0;
+      if (argv[1]) {
+        napi_get_boolean(env, c->finished != 0, &argv[2]);
+        call = 3;
+      } else {
+        argv[0] = PendingOrOomError(env);
+        call = 1;
+      }
     }
   }
   OutFree(&c->out);
@@ -917,7 +944,11 @@ static napi_value CoderProcess(napi_env env, napi_callback_info info) {
   }
   if (argc > cb_idx + 1) {
     uint32_t chunk = 0;
-    napi_get_value_uint32(env, argv[cb_idx + 1], &chunk);
+    if (napi_get_value_uint32(env, argv[cb_idx + 1], &chunk) != napi_ok) {
+      napi_throw_type_error(env, "ERR_INVALID_ARG_TYPE",
+                            "chunkSize must be a uint32");
+      return NULL;
+    }
     c->chunk = chunk;
   }
   if (c->chunk < 64) c->chunk = 16384;

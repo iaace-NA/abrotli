@@ -252,11 +252,15 @@ static void ZopfliCostModelCalibrateFastQ10(
   {
     BrotliEncoderParams cal_params = *params;
     Hasher cal_hasher;
-    int tmp_dc[4] = {dist_cache[0], dist_cache[1], dist_cache[2], dist_cache[3]};
+    int tmp_dc[BROTLI_NUM_DISTANCE_SHORT_CODES] = {0};
     size_t tmp_ins = 0;
     size_t tmp_ncmds = 0;
     size_t tmp_nlits = 0;
     Command* tmp_cmds = BROTLI_ALLOC(m, Command, num_bytes / 2 + 16);
+    tmp_dc[0] = dist_cache[0];
+    tmp_dc[1] = dist_cache[1];
+    tmp_dc[2] = dist_cache[2];
+    tmp_dc[3] = dist_cache[3];
     if (BROTLI_IS_OOM(m) || BROTLI_IS_NULL(tmp_cmds)) {
       ZopfliCostModelSetFromLiteralCosts(self, position, ringbuffer,
                                          ringbuffer_mask);
@@ -264,6 +268,7 @@ static void ZopfliCostModelCalibrateFastQ10(
     }
     cal_params.quality = 5;
     cal_params.size_hint = 0;
+    cal_params.base64_mode = 0;
     ChooseHasher(&cal_params, &cal_params.hasher);
     HasherInit(&cal_hasher);
     HasherSetup(m, &cal_hasher, &cal_params, ringbuffer, position, num_bytes,
@@ -271,6 +276,8 @@ static void ZopfliCostModelCalibrateFastQ10(
     if (BROTLI_IS_OOM(m)) {
       DestroyHasher(m, &cal_hasher);
       BROTLI_FREE(m, tmp_cmds);
+      ZopfliCostModelSetFromLiteralCosts(self, position, ringbuffer,
+                                         ringbuffer_mask);
       return;
     }
     BrotliCreateBackwardReferences(
@@ -761,9 +768,10 @@ static size_t ZopfliIterateFastQ11(size_t num_bytes, size_t position,
   const float* BROTLI_RESTRICT cost_cmd = model->cost_cmd_;
   const uint32_t ndirect = params->dist.num_direct_distance_codes;
   const uint32_t npostfix = params->dist.distance_postfix_bits;
-  float cmd_cost_tbl[24][MAX_ZOPFLI_LEN_QUALITY_11 + 16];
-  float last_cmd_tbl[24][MAX_ZOPFLI_LEN_QUALITY_11 + 16];
-  float match_dcost[MAX_NUM_MATCHES_H10 + 64];
+  float (*cmd_cost_tbl)[MAX_ZOPFLI_LEN_QUALITY_11 + 16] =
+      (float (*)[MAX_ZOPFLI_LEN_QUALITY_11 + 16])(costs + num_bytes + 32);
+  float (*last_cmd_tbl)[MAX_ZOPFLI_LEN_QUALITY_11 + 16] = cmd_cost_tbl + 24;
+  float* match_dcost = (float*)(last_cmd_tbl + 24);
   StartPosQueue queue;
   size_t cur_match_pos = 0;
   size_t i;
@@ -1171,7 +1179,9 @@ static size_t BrotliZopfliComputeShortestPathFastQ10(
   const size_t store_end = num_bytes >= lookahead ?
       position + num_bytes - lookahead + 1 : position;
   ZopfliCostModel* model = BROTLI_ALLOC(m, ZopfliCostModel, 1);
-  float* BROTLI_RESTRICT costs = BROTLI_ALLOC(m, float, num_bytes + 32);
+  float* BROTLI_RESTRICT costs = BROTLI_ALLOC(
+      m, float,
+      num_bytes + 32 + 2u * 24u * (MAX_ZOPFLI_LEN_QUALITY_10 + 16));
   size_t idx;
   if (BROTLI_IS_OOM(m) || BROTLI_IS_NULL(model) || BROTLI_IS_NULL(matches) ||
       BROTLI_IS_NULL(costs)) {
@@ -1188,8 +1198,9 @@ static size_t BrotliZopfliComputeShortestPathFastQ10(
       params, dist_cache);
 
   /* Fused copy_extra + cost_cmd tables (and fused last-dist cost when cmd1 >= 128). */
-  float cmd_cost_tbl[24][MAX_ZOPFLI_LEN_QUALITY_10 + 16];
-  float last_cmd_tbl[24][MAX_ZOPFLI_LEN_QUALITY_10 + 16];
+  float (*cmd_cost_tbl)[MAX_ZOPFLI_LEN_QUALITY_10 + 16] =
+      (float (*)[MAX_ZOPFLI_LEN_QUALITY_10 + 16])(costs + num_bytes + 32);
+  float (*last_cmd_tbl)[MAX_ZOPFLI_LEN_QUALITY_10 + 16] = cmd_cost_tbl + 24;
   {
     uint16_t ic;
     size_t l;
@@ -1720,7 +1731,12 @@ void BrotliCreateHqZopfliBackwardReferences(MemoryManager* m, size_t num_bytes,
     const BROTLI_BOOL use_fast_q11 = TO_BROTLI_BOOL(
         gap == 0 &&
         ((position & ringbuffer_mask) + num_bytes <= ringbuffer_mask));
-    float* costs = use_fast_q11 ? BROTLI_ALLOC(m, float, num_bytes + 32) : NULL;
+    const size_t q11_extra_floats =
+        2u * 24u * (MAX_ZOPFLI_LEN_QUALITY_11 + 16) +
+        (MAX_NUM_MATCHES_H10 + 64u);
+    float* costs = use_fast_q11
+        ? BROTLI_ALLOC(m, float, num_bytes + 32 + q11_extra_floats)
+        : NULL;
     if (BROTLI_IS_OOM(m)) return;
     for (i = 0; i < 2; i++) {
       BrotliInitZopfliNodes(nodes, num_bytes + 1);

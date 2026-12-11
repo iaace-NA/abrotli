@@ -46,15 +46,11 @@ faster, and decompression and quality 4-5 compression are on par. See
 
 ## Requirements
 
-- An x86-64 CPU with AVX2, BMI1 and BMI2 (Intel Haswell, AMD Excavator / Zen or newer) for the
-  default build. The AVX-512 build additionally needs AVX-512 F/BW/VL/DQ (plus VBMI with GCC or
-  Clang).
-- The C library and the `brotli` command-line tool pick their instruction set at compile time:
-  a binary built for AVX2 stops with an illegal-instruction error on a CPU without it. Build with
-  `-DABROTLI_ENABLE_AVX2=OFF` for a portable scalar build (it passes the test suite, without the
-  SIMD speedups). The Node.js package checks the CPU at load time instead.
-- Linux (GCC or Clang) is the tested platform. Windows x64 with MSVC is supported by the build
-  files and passes an MSVC-mode syntax check, but has not yet been built with MSVC itself.
+- An x86-64 CPU and OS with the instruction sets required by the chosen build options:
+  - `ABROTLI_ENABLE_AVX2=ON` (default): `AVX2`, `BMI1`, `BMI2`, and OS YMM/AVX state (`XCR0` bits 1–2; Intel Haswell, AMD Excavator / Zen or newer).
+  - `ABROTLI_ENABLE_AVX512=ON`: adds `AVX512F`, `AVX512BW`, `AVX512VL`, `AVX512DQ`, OS ZMM state (`XCR0` bits 5–7), and on GCC/Clang `AVX512VBMI`.
+- The C library checks these CPU and OS features at load time (`brotlicommon` is compiled without AVX flags): if a required feature is missing, it prints the missing features and the `-DABROTLI_ENABLE_AVX2=OFF` rebuild option to `stderr` and calls `abort()` instead of crashing later with `SIGILL`. Build with `-DABROTLI_ENABLE_AVX2=OFF` for a portable scalar build (it passes the test suite, without the SIMD speedups). The Node.js package checks the CPU in JavaScript at load time instead.
+- Linux (GCC or Clang) is the tested platform. Windows x64 with MSVC is supported by the build files and passes an MSVC-mode syntax check, but has not yet been built with MSVC itself.
 
 ## Building the C library and CLI (CMake)
 

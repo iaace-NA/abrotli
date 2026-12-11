@@ -257,6 +257,18 @@ test('chunkSize 10: RangeError ERR_OUT_OF_RANGE', async () => {
 });
 
 // ---------------------------------------------------------------------------
+// 6b. maxOutputLength on streams: ERR_INVALID_ARG_VALUE
+// ---------------------------------------------------------------------------
+
+test('streams reject maxOutputLength with ERR_INVALID_ARG_VALUE', () => {
+  for (const factory of [abrotli.createBrotliCompress, abrotli.createBrotliDecompress]) {
+    assert.throws(
+      () => factory({ maxOutputLength: 100 }),
+      (err) => err instanceof TypeError && err.code === 'ERR_INVALID_ARG_VALUE');
+  }
+});
+
+// ---------------------------------------------------------------------------
 // 7. Invalid input type
 // ---------------------------------------------------------------------------
 

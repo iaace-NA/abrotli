@@ -8,6 +8,10 @@ fi
 
 WORK_DIR="$1"
 HOST_TAG="$2"
+if [[ ! "$HOST_TAG" =~ ^[A-Za-z0-9_-]+$ ]]; then
+  echo "Error: invalid HOST_TAG '$HOST_TAG' (must match ^[A-Za-z0-9_-]+$)" >&2
+  exit 2
+fi
 THREADS_CSV="$3"
 HAS_AVX512="$4"
 RUN_TUNED_Q11="$5"

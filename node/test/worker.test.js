@@ -221,3 +221,78 @@ Promise.all(pending).then(() => parentPort.postMessage('done'));
   const out = abrotli.brotliDecompressSync(abrotli.brotliCompressSync(input));
   assert.ok(out.equals(input), 'main-thread sync round trip after terminate must succeed');
 });
+
+// ---------------------------------------------------------------------------
+// 4. Transferring input ArrayBuffer mid-compress and mid-stream (pinning)
+// ---------------------------------------------------------------------------
+
+test('transferring input ArrayBuffer to a worker mid-brotliCompress does not crash and settles', async () => {
+  const sinkCode = `'use strict';
+const { parentPort } = require('node:worker_threads');
+parentPort.once('message', (ab) => parentPort.postMessage(ab.byteLength));
+`;
+  const w = new Worker(sinkCode, { eval: true });
+  const exited = new Promise((resolve) => w.once('exit', resolve));
+  const ab = new ArrayBuffer(2 * 1024 * 1024);
+  const view = new Uint8Array(ab);
+  for (let i = 0; i < view.length; i++) view[i] = (i * 31) & 0xff;
+
+  const settled = await new Promise((resolve) => {
+    abrotli.brotliCompress(view, (err, res) => resolve({ err, res }));
+    w.postMessage(ab, [ab]);
+  });
+
+  assert.strictEqual(ab.byteLength, 0, 'ArrayBuffer must be detached after transfer');
+  assert.ifError(settled.err);
+  assert.ok(Buffer.isBuffer(settled.res));
+  assert.ok(settled.res.length > 0);
+  await w.terminate();
+  await exited;
+});
+
+test('transferring input ArrayBuffer to a worker mid-stream does not crash and settles', async () => {
+  const sinkCode = `'use strict';
+const { parentPort } = require('node:worker_threads');
+parentPort.once('message', (ab) => parentPort.postMessage(ab.byteLength));
+`;
+  const w = new Worker(sinkCode, { eval: true });
+  const exited = new Promise((resolve) => w.once('exit', resolve));
+  const ab = new ArrayBuffer(2 * 1024 * 1024);
+  const view = new Uint8Array(ab);
+  for (let i = 0; i < view.length; i++) view[i] = (i * 17) & 0xff;
+
+  const stream = abrotli.createBrotliCompress();
+  const chunks = [];
+  stream.on('data', (c) => chunks.push(c));
+  const done = new Promise((resolve, reject) => {
+    stream.once('error', reject);
+    stream.once('end', resolve);
+  });
+  const writeSettled = new Promise((resolve, reject) => {
+    stream.write(view, (err) => (err ? reject(err) : resolve()));
+    w.postMessage(ab, [ab]);
+  });
+
+  await writeSettled;
+  assert.strictEqual(ab.byteLength, 0, 'ArrayBuffer must be detached after transfer');
+  stream.end();
+  await done;
+  assert.ok(Buffer.concat(chunks).length > 0);
+  await w.terminate();
+  await exited;
+});
+
+if (typeof ArrayBuffer.prototype.resize === 'function') {
+  test('resizable ArrayBuffer is copied before async compress so resizing mid-flight preserves pre-resize bytes', async () => {
+    const ab = new ArrayBuffer(64 * 1024, { maxByteLength: 256 * 1024 });
+    const view = new Uint8Array(ab);
+    for (let i = 0; i < view.length; i++) view[i] = (i * 13) & 0xff;
+    const expected = Buffer.from(view);
+
+    const p = abrotli.brotliCompressAsync(view);
+    ab.resize(0);
+    const compressed = await p;
+    const roundtrip = abrotli.brotliDecompressSync(compressed);
+    assert.ok(roundtrip.equals(expected));
+  });
+}

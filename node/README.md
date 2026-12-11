@@ -18,11 +18,12 @@ with the "Desktop development with C++" workload and Python 3 on Windows.
 
 ## Runtime ISA selection
 
-`node-gyp rebuild` produces three addons in `build/Release/`:
+`node-gyp rebuild` produces four addons in `build/Release/`:
 
 | File | Compiled for | Loaded when |
 |---|---|---|
 | `cpuid.node` | baseline x86-64 | always, first; reads CPUID and XGETBV |
+| `pin.node` | baseline x86-64 | always; classic V8 addon that pins `BackingStore` memory for async calls |
 | `abrotli_avx2.node` | AVX2 + BMI1 + BMI2 | by default, whenever the CPU and OS support AVX2 |
 | `abrotli_avx512.node` | AVX2 + BMI1/2 + AVX-512 F/BW/VL/DQ (+ VBMI on Linux) | only with `ABROTLI_ISA=avx512`, and only if the CPU and OS (ZMM state in XCR0) support it |
 
@@ -72,7 +73,9 @@ Any other input type throws `TypeError` with `code === 'ERR_INVALID_ARG_TYPE'`. 
 `abrotli/promises` exports `brotliCompress(input, options?)` and `brotliDecompress(input, options?)`,
 both returning promises (the same functions as `brotliCompressAsync` / `brotliDecompressAsync`).
 
-Async calls keep a reference to the input; do not modify the input until the call completes.
+Async calls keep a reference to the input and pin its backing store (as `node:zlib` does): do not
+detach, transfer, or resize the input until the call completes (the memory stays valid if you do,
+but the result is undefined; resizable/growable ArrayBuffers are copied up front).
 
 ### Streams
 
@@ -111,12 +114,18 @@ Unlike `node:zlib`, whose callback functions quietly treat a `null` input as emp
 
 ## Implementation notes
 
-- **Pure C Node-API.** `node/src/addon.c` uses `node_api.h` directly (no `node-addon-api`), so the
-  package has no npm dependencies, no C++ runtime dependency, and one build works across Node.js
-  major versions. The abrotli C sources are compiled into each variant addon; `node/tools/list-sources.js`
-  gives `binding.gyp` the file list, since gyp cannot glob.
-- **Inputs are not copied.** Buffers, typed arrays, DataViews and ArrayBuffers are read in place.
-  Async calls keep a reference to the input until the threadpool work completes.
+- **Pure C Node-API + tiny V8 pin.** `node/src/addon.c` and `node/src/cpuid.c` use `node_api.h`
+  directly (no `node-addon-api`), so the core bindings stay ABI-stable across Node.js major
+  versions, with no npm dependencies. Input pinning lives in a separate tiny classic V8 addon
+  (`node/src/pin.cc` -> `pin.node`): a fresh `npm install` compiles it against the installed Node
+  headers automatically, and upgrading Node.js in place under an existing `node_modules` requires
+  `npm rebuild`. The abrotli C sources are compiled into each variant addon;
+  `node/tools/list-sources.js` gives `binding.gyp` the file list, since gyp cannot glob.
+- **Inputs are not copied.** Buffers, typed arrays, DataViews and ArrayBuffers are read in place
+  (resizable/growable ArrayBuffers are copied before async work). Async calls pin the V8
+  `BackingStore` via `pin.node` until the threadpool work completes, matching `node:zlib`: do not
+  detach, transfer, or resize the input until the call completes (the memory stays valid if you do,
+  but the result is undefined).
 - **Outputs.** Sync calls copy results of up to 32 MiB into a V8-owned buffer and free the native
   buffer at once, so the allocator reuses warm memory on the next call; larger results are handed
   over as external buffers without a copy. Measured on a 4 MiB decode, handing every result over as

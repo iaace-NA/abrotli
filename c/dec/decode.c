@@ -46,15 +46,15 @@ extern "C" {
 #define CMD_HUFFMAN_TABLE_MASK 0x1FFU
 
 /* Fused 64-bit insert&copy command entry:
-     Leaf (bits <= 10 or in 2nd-level subtable):
+     Leaf (bits <= 9 or in 2nd-level subtable):
        [0..7]   bits (root or 2nd-level suffix bits)
        [8..15]  insert_len_extra_bits
        [16..23] copy_len_extra_bits
        [24..31] flags: (context & 3) | (distance_code < 0 ? 0x80 : 0)
        [32..47] insert_len_offset
        [48..63] copy_len_offset
-     Branch (root index < 1024 and bits > 10):
-       [0..7]   total_bits (11..15)
+     Branch (root index < 512 and bits > 9):
+       [0..7]   total_bits (10..15)
        [32..47] 2nd-level table offset from root entry */
 typedef uint64_t CmdHuffmanEntry;
 
@@ -685,7 +685,7 @@ static BROTLI_INLINE BROTLI_BOOL SafeReadSymbol(
 
 static BROTLI_INLINE void BrotliFuseCmdHuffmanTable(
     HuffmanCode* raw_table, brotli_reg_t table_size) {
-  CmdHuffmanEntry* out = (CmdHuffmanEntry*)(void*)raw_table;
+  uint8_t* out = (uint8_t*)(void*)raw_table;
   const uint32_t root_size = 1u << CMD_HUFFMAN_TABLE_BITS;
   uint32_t k = (uint32_t)table_size;
   while (k-- > 0) {
@@ -693,31 +693,41 @@ static BROTLI_INLINE void BrotliFuseCmdHuffmanTable(
     BROTLI_HC_MARK_TABLE_FOR_FAST_LOAD(p);
     brotli_reg_t bits = BROTLI_HC_FAST_LOAD_BITS(p);
     brotli_reg_t val = BROTLI_HC_FAST_LOAD_VALUE(p);
+    CmdHuffmanEntry entry;
     if (k < root_size && bits > CMD_HUFFMAN_TABLE_BITS) {
-      out[k] = ((uint64_t)bits) | ((uint64_t)val << 32);
+      entry = ((uint64_t)bits) | ((uint64_t)val << 32);
     } else {
       CmdLutElement v = kCmdLut[val];
       uint8_t flags = (uint8_t)((v.context & 3u) |
                                 (v.distance_code < 0 ? 0x80u : 0u));
-      out[k] = ((uint64_t)bits) |
-               ((uint64_t)v.insert_len_extra_bits << 8) |
-               ((uint64_t)v.copy_len_extra_bits << 16) |
-               ((uint64_t)flags << 24) |
-               ((uint64_t)v.insert_len_offset << 32) |
-               ((uint64_t)v.copy_len_offset << 48);
+      entry = ((uint64_t)bits) |
+              ((uint64_t)v.insert_len_extra_bits << 8) |
+              ((uint64_t)v.copy_len_extra_bits << 16) |
+              ((uint64_t)flags << 24) |
+              ((uint64_t)v.insert_len_offset << 32) |
+              ((uint64_t)v.copy_len_offset << 48);
     }
+    BROTLI_UNALIGNED_STORE64LE(
+        out + (size_t)k * sizeof(CmdHuffmanEntry), entry);
   }
 }
 
+static BROTLI_INLINE CmdHuffmanEntry LoadCmdHuffmanEntry(
+    const uint8_t* table, brotli_reg_t idx) {
+  return BROTLI_UNALIGNED_LOAD64LE(
+      table + (size_t)idx * sizeof(CmdHuffmanEntry));
+}
+
 static BROTLI_INLINE CmdHuffmanEntry DecodeCmdFusedSymbol64(
-    uint64_t bits, const CmdHuffmanEntry* table, uint32_t* total_bits) {
+    uint64_t bits, const uint8_t* table, uint32_t* total_bits) {
   brotli_reg_t idx = (brotli_reg_t)(bits & CMD_HUFFMAN_TABLE_MASK);
-  CmdHuffmanEntry e = table[idx];
+  CmdHuffmanEntry e = LoadCmdHuffmanEntry(table, idx);
   uint32_t b = (uint32_t)(e & 0xFFu);
   if (BROTLI_PREDICT_FALSE(b > CMD_HUFFMAN_TABLE_BITS)) {
     brotli_reg_t nbits = b - CMD_HUFFMAN_TABLE_BITS;
     brotli_reg_t off = (brotli_reg_t)((e >> 32) & 0xFFFFu);
-    e = table[idx + off + ((bits >> CMD_HUFFMAN_TABLE_BITS) & BitMask(nbits))];
+    e = LoadCmdHuffmanEntry(
+        table, idx + off + ((bits >> CMD_HUFFMAN_TABLE_BITS) & BitMask(nbits)));
     b = CMD_HUFFMAN_TABLE_BITS + (uint32_t)(e & 0xFFu);
   }
   *total_bits = b;
@@ -725,7 +735,7 @@ static BROTLI_INLINE CmdHuffmanEntry DecodeCmdFusedSymbol64(
 }
 
 static BROTLI_NOINLINE BROTLI_BOOL SafeDecodeCmdFusedSymbol(
-    const CmdHuffmanEntry* table, BrotliBitReader* br,
+    const uint8_t* table, BrotliBitReader* br,
     CmdHuffmanEntry* result) {
   brotli_reg_t val;
   brotli_reg_t root_idx;
@@ -733,7 +743,7 @@ static BROTLI_NOINLINE BROTLI_BOOL SafeDecodeCmdFusedSymbol(
   CmdHuffmanEntry e;
   uint32_t b;
   if (available_bits == 0) {
-    e = table[0];
+    e = LoadCmdHuffmanEntry(table, 0);
     if ((e & 0xFFu) == 0) {
       *result = e;
       return BROTLI_TRUE;
@@ -742,7 +752,7 @@ static BROTLI_NOINLINE BROTLI_BOOL SafeDecodeCmdFusedSymbol(
   }
   val = BrotliGetBitsUnmasked(br);
   root_idx = val & CMD_HUFFMAN_TABLE_MASK;
-  e = table[root_idx];
+  e = LoadCmdHuffmanEntry(table, root_idx);
   b = (uint32_t)(e & 0xFFu);
   if (b <= CMD_HUFFMAN_TABLE_BITS) {
     if (b <= available_bits) {
@@ -757,7 +767,8 @@ static BROTLI_NOINLINE BROTLI_BOOL SafeDecodeCmdFusedSymbol(
   }
   val = (val & BitMask(b)) >> CMD_HUFFMAN_TABLE_BITS;
   available_bits -= CMD_HUFFMAN_TABLE_BITS;
-  e = table[root_idx + (brotli_reg_t)((e >> 32) & 0xFFFFu) + val];
+  e = LoadCmdHuffmanEntry(
+      table, root_idx + (brotli_reg_t)((e >> 32) & 0xFFFFu) + val);
   b = (uint32_t)(e & 0xFFu);
   if (available_bits < b) {
     return BROTLI_FALSE;
@@ -768,7 +779,7 @@ static BROTLI_NOINLINE BROTLI_BOOL SafeDecodeCmdFusedSymbol(
 }
 
 static BROTLI_INLINE BROTLI_BOOL SafeReadCmdFusedSymbol(
-    const CmdHuffmanEntry* table, BrotliBitReader* br,
+    const uint8_t* table, BrotliBitReader* br,
     CmdHuffmanEntry* result) {
   brotli_reg_t val;
   if (BROTLI_PREDICT_TRUE(BrotliSafeGetBits(br, 15, &val))) {
@@ -2342,8 +2353,8 @@ static BROTLI_INLINE BROTLI_BOOL SafeReadDistance(
 
 static BROTLI_INLINE BROTLI_BOOL ReadCommandInternal(
     int safe, BrotliDecoderState* s, BrotliBitReader* br, int* insert_length) {
-  const CmdHuffmanEntry* cmd_table =
-      (const CmdHuffmanEntry*)(const void*)s->htree_command;
+  const uint8_t* cmd_table =
+      (const uint8_t*)(const void*)s->htree_command;
   CmdHuffmanEntry ce;
   brotli_reg_t ins_bits;
   brotli_reg_t copy_bits;
@@ -2563,7 +2574,7 @@ CommandBegin:
     {
       uint32_t cmd_bits;
       CmdHuffmanEntry ce = DecodeCmdFusedSymbol64(
-          bitbuf, (const CmdHuffmanEntry*)(const void*)s->htree_command,
+          bitbuf, (const uint8_t*)(const void*)s->htree_command,
           &cmd_bits);
       uint32_t ins_bits = (uint32_t)((ce >> 8) & 0xFFu);
       uint32_t copy_bits = (uint32_t)((ce >> 16) & 0xFFu);
@@ -2680,7 +2691,7 @@ CommandInner:
         BROTLI_LOG_ARRAY_INDEX(rb, pos);
         ++pos;
         --i;
-        if (BROTLI_PREDICT_FALSE(pos == s->ringbuffer_size)) {
+        if (BROTLI_PREDICT_FALSE(pos >= s->ringbuffer_size)) {
           s->state = BROTLI_STATE_COMMAND_INNER_WRITE;
           goto saveStateAndReturn;
         }
@@ -2719,7 +2730,7 @@ CommandInner:
                                        s->ringbuffer, pos, 1);
         --blen0;
         ++pos;
-        if (BROTLI_PREDICT_FALSE(pos == s->ringbuffer_size)) {
+        if (BROTLI_PREDICT_FALSE(pos >= s->ringbuffer_size)) {
           s->state = BROTLI_STATE_COMMAND_INNER_WRITE;
           --i;
           goto saveStateAndReturn;
@@ -2740,7 +2751,7 @@ CommandInner:
         --s->block_length[0];
         BROTLI_LOG_ARRAY_INDEX(s->ringbuffer, pos);
         ++pos;
-        if (BROTLI_PREDICT_FALSE(pos == s->ringbuffer_size)) {
+        if (BROTLI_PREDICT_FALSE(pos >= s->ringbuffer_size)) {
           s->state = BROTLI_STATE_COMMAND_INNER_WRITE;
           --i;
           goto saveStateAndReturn;
@@ -2810,7 +2821,7 @@ CommandInner:
         --blen0;
         ++pos;
         --i;
-        if (BROTLI_PREDICT_FALSE(pos == s->ringbuffer_size)) {
+        if (BROTLI_PREDICT_FALSE(pos >= s->ringbuffer_size)) {
           s->state = BROTLI_STATE_COMMAND_INNER_WRITE;
           goto saveStateAndReturn;
         }
@@ -2834,7 +2845,7 @@ CommandInner:
         s->ringbuffer[pos] = p1;
         --blen0;
         ++pos;
-        if (BROTLI_PREDICT_FALSE(pos == s->ringbuffer_size)) {
+        if (BROTLI_PREDICT_FALSE(pos >= s->ringbuffer_size)) {
           s->state = BROTLI_STATE_COMMAND_INNER_WRITE;
           --i;
           goto saveStateAndReturn;
@@ -2863,7 +2874,7 @@ CommandInner:
         BROTLI_LOG_UINT(s->context_map_slice[context]);
         BROTLI_LOG_ARRAY_INDEX(s->ringbuffer, pos & s->ringbuffer_mask);
         ++pos;
-        if (BROTLI_PREDICT_FALSE(pos == s->ringbuffer_size)) {
+        if (BROTLI_PREDICT_FALSE(pos >= s->ringbuffer_size)) {
           s->state = BROTLI_STATE_COMMAND_INNER_WRITE;
           --i;
           goto saveStateAndReturn;
@@ -3239,6 +3250,14 @@ CommandPostDecodeLiterals:
         }
       }
       pos = dst_end;
+      if (pos >= s->ringbuffer_size) {
+        if (((!safe) ? meta_rem : s->meta_block_remaining_len) <= 0) {
+          s->state = BROTLI_STATE_METABLOCK_DONE;
+          goto saveStateAndReturn;
+        }
+        result = BROTLI_DECODER_NEEDS_MORE_OUTPUT;
+        goto saveStateAndReturn;
+      }
     }
     }
   }

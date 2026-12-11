@@ -1,7 +1,11 @@
 import csv, os, sys
 
-RES = "/home/iaace/.gemini/antigravity/brain/a7d812ce-c498-48ea-971d-4c002c8d6eec/scratch/unified_bench/results"
-NEW = "/home/iaace/.gemini/antigravity/brain/a7d812ce-c498-48ea-971d-4c002c8d6eec/scratch/unified_bench/rebench"
+if len(sys.argv) != 3:
+    print(f"Usage: {sys.argv[0]} <results_dir> <rebench_dir>", file=sys.stderr)
+    sys.exit(2)
+
+RES = sys.argv[1]
+NEW = sys.argv[2]
 HOSTS = {"9800x3d": ["avx2", "avx512"], "9950x3d": ["avx2", "avx512"],
          "ai-max-395": ["avx2", "avx512"], "5950x": ["avx2"]}
 REBENCH_Q = {9, 11}

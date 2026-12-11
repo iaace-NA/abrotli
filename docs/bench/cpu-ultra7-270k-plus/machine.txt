@@ -1,7 +1,7 @@
 === hostname ===
-datalake
+intel-core-ultra-7-270k-plus
 === uname -a ===
-Linux datalake 6.12.105-production+truenas #1 SMP PREEMPT_DYNAMIC Mon Aug 31 21:20:44 UTC 2026 x86_64 GNU/Linux
+Linux intel-core-ultra-7-270k-plus 6.12.105-production+truenas #1 SMP PREEMPT_DYNAMIC Mon Aug 31 21:20:44 UTC 2026 x86_64 GNU/Linux
 === lscpu ===
 Architecture:                            x86_64
 CPU op-mode(s):                          32-bit, 64-bit
