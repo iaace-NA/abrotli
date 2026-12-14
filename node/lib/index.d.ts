@@ -74,6 +74,12 @@ export const constants: { readonly [name: string]: number } & {
   readonly BROTLI_PARAM_LGBLOCK: number;
   readonly BROTLI_PARAM_SIZE_HINT: number;
   readonly BROTLI_PARAM_LARGE_WINDOW: number;
+  /**
+   * abrotli-specific: quality 10 seeded search. On (1) by default in this
+   * package; pass 0 in `params` to opt out (output then matches the C
+   * library's default).
+   */
+  readonly BROTLI_PARAM_Q10_SEEDED_SEARCH: number;
   readonly BROTLI_DECODER_PARAM_LARGE_WINDOW: number;
 };
 

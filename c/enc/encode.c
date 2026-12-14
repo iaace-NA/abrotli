@@ -127,6 +127,11 @@ BROTLI_BOOL BrotliEncoderSetParameter(
       state->params.hasher_opt = TO_BROTLI_BOOL(value);
       return BROTLI_TRUE;
 
+    case BROTLI_PARAM_Q10_SEEDED_SEARCH:
+      if ((value != 0) && (value != 1)) return BROTLI_FALSE;
+      state->params.q10_seeded_search = TO_BROTLI_BOOL(value);
+      return BROTLI_TRUE;
+
     default: return BROTLI_FALSE;
   }
 }
@@ -720,6 +725,7 @@ static void BrotliEncoderInitParams(BrotliEncoderParams* params) {
   params->min_base64_region_len = BROTLI_DEFAULT_MIN_BASE64_REGION_LEN;
   params->simd_hasher = BROTLI_DEFAULT_SIMD_HASHER;
   params->hasher_opt = BROTLI_FALSE;
+  params->q10_seeded_search = BROTLI_FALSE;
   params->dist.distance_postfix_bits = 0;
   params->dist.num_direct_distance_codes = 0;
   params->dist.alphabet_size_max =

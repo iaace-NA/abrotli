@@ -1336,6 +1336,16 @@ static size_t BrotliZopfliComputeShortestPathFastQ10(
     } \
   } while (0)
 
+  /* Seeded search (BROTLI_PARAM_Q10_SEEDED_SEARCH, H12 only): the longest
+     match of at least kSeedMinMatch bytes seen so far covers the positions up
+     to seed_end, where its tail at distance seed_dist is a known match. */
+  const BROTLI_BOOL seeded =
+      TO_BROTLI_BOOL(use_h12 && params->q10_seeded_search);
+  static const size_t kSeedMinMatch = 16;
+  static const size_t kSeedMinTail = 6;
+  size_t seed_end = 0;
+  size_t seed_dist = 0;
+
   for (size_t i = 0; i + hash_len - 1 < num_bytes; ++i) {
     const size_t pos = position + i;
     const size_t cur_ix_masked = pos & ringbuffer_mask;
@@ -1343,13 +1353,30 @@ static size_t BrotliZopfliComputeShortestPathFastQ10(
     const size_t dictionary_start =
         BROTLI_MIN(size_t, pos + stream_offset, max_backward_limit);
     const size_t max_len = num_bytes - i;
-    size_t num_matches = use_h12 ?
-        FindAllMatchesH12(&hasher->privat._H12,
-            params->dictionary.contextual.dict[0], ringbuffer, ringbuffer_mask,
-            pos, max_len, max_distance, dictionary_start, params, matches) :
-        FindAllMatchesH10(&hasher->privat._H10,
-            params->dictionary.contextual.dict[0], ringbuffer, ringbuffer_mask,
-            pos, max_len, max_distance, dictionary_start, params, matches);
+    size_t num_matches;
+    if (use_h12) {
+      const size_t seed_len =
+          (seeded && i + kSeedMinTail <= seed_end && seed_end - i < max_len &&
+           seed_dist <= max_distance) ? seed_end - i : 0;
+      num_matches = FindAllMatchesSeededH12(&hasher->privat._H12,
+          params->dictionary.contextual.dict[0], ringbuffer, ringbuffer_mask,
+          pos, max_len, max_distance, dictionary_start, params,
+          seed_len, seed_dist, matches);
+      if (seeded && num_matches > 0) {
+        const BackwardMatch* last = &matches[num_matches - 1];
+        const size_t last_len = BackwardMatchLength(last);
+        /* Distances above max_distance are static dictionary references. */
+        if (last_len >= kSeedMinMatch && last->distance <= max_distance &&
+            i + last_len > seed_end) {
+          seed_end = i + last_len;
+          seed_dist = last->distance;
+        }
+      }
+    } else {
+      num_matches = FindAllMatchesH10(&hasher->privat._H10,
+          params->dictionary.contextual.dict[0], ringbuffer, ringbuffer_mask,
+          pos, max_len, max_distance, dictionary_start, params, matches);
+    }
     if (num_matches > 0 &&
         BackwardMatchLength(&matches[num_matches - 1]) > max_zopfli_len) {
       matches[0] = matches[num_matches - 1];
