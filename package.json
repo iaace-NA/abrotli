@@ -1,6 +1,6 @@
 {
   "name": "abrotli",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "AVX2/AVX-512 optimized Brotli for Node.js: a node:zlib-compatible native addon (Node-API), built from source",
   "license": "MIT",
   "main": "./node/lib/index.js",
