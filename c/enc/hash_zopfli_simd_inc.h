@@ -144,11 +144,12 @@ static BROTLI_INLINE size_t FN(FindAllMatches)(
     uint32_t raw_mask = FN(TagMatchMask)(b_tags, tag);
     if (raw_mask != 0) {
       const uint32_t cur4 = BROTLI_UNALIGNED_LOAD32LE(&data[cur_ix_masked]);
-      /* Rotate so MSB corresponds to newest slot ((head - 1) & SLOTS_MASK). */
       const uint32_t rot = (SLOTS - head) & SLOTS_MASK;
-      uint32_t rmask =
-          ((raw_mask >> head) | (raw_mask << rot)) & MASK_ALL;
-      while (rmask != 0 && best_len < max_length) {
+      /* Candidate slots still to visit, in slot order. Visit newest first:
+         rotate so the MSB corresponds to slot (head - 1) & SLOTS_MASK. */
+      uint32_t live = raw_mask;
+      while (live != 0 && best_len < max_length) {
+        const uint32_t rmask = ((live >> head) | (live << rot)) & MASK_ALL;
 #if defined(BROTLI_BSR32)
         const uint32_t bit = BROTLI_BSR32(rmask);
 #else
@@ -157,7 +158,7 @@ static BROTLI_INLINE size_t FN(FindAllMatches)(
 #endif
         const size_t slot = (size_t)((bit + head) & SLOTS_MASK);
         const uint32_t backward = (uint32_t)cur_ix - b_pos[slot];
-        rmask ^= (1u << bit);
+        live &= ~(1u << slot);
         if (backward == 0 || (size_t)backward > max_backward) continue;
         {
           const size_t prev_ix = ((size_t)cur_ix - (size_t)backward) & ring_buffer_mask;
@@ -171,6 +172,47 @@ static BROTLI_INLINE size_t FN(FindAllMatches)(
             if (len > best_len) {
               best_len = len;
               InitBackwardMatch(matches++, (size_t)backward, len);
+#if defined(__AVX2__) && (SLOTS == 32)
+              if ((live & (live - 1)) != 0 && best_len < max_length &&
+                  ring_buffer_mask < (1u << 30)) {
+                /* Drop every remaining candidate whose bytes
+                   [best_len - 3, best_len] differ: it can not beat best_len. */
+                const __m256i vcur = _mm256_set1_epi32((int)(uint32_t)cur_ix);
+                const __m256i vsign = _mm256_set1_epi32((int)0x80000000u);
+                const __m256i vmaxb = _mm256_set1_epi32(
+                    (int)((uint32_t)max_backward ^ 0x80000000u));
+                const __m256i vone = _mm256_set1_epi32(1);
+                const __m256i vrm = _mm256_set1_epi32((int)(uint32_t)ring_buffer_mask);
+                const __m256i voff = _mm256_set1_epi32((int)(best_len - 3));
+                const __m256i vref = _mm256_set1_epi32((int)BROTLI_UNALIGNED_LOAD32LE(
+                    &data[cur_ix_masked + best_len - 3]));
+                const __m256i vbits = _mm256_setr_epi32(1, 2, 4, 8, 16, 32, 64, 128);
+                uint32_t out = 0;
+                int g;
+                for (g = 0; g < 4; ++g) {
+                  const uint32_t m8 = (live >> (8 * g)) & 0xFFu;
+                  if (m8 == 0) continue;
+                  {
+                    __m256i vsel = _mm256_cmpeq_epi32(_mm256_and_si256(
+                        _mm256_set1_epi32((int)m8), vbits), vbits);
+                    const __m256i vpos = _mm256_loadu_si256(
+                        (const __m256i*)(const void*)(b_pos + 8 * g));
+                    const __m256i vback = _mm256_sub_epi32(vcur, vpos);
+                    const __m256i vvalid = _mm256_cmpgt_epi32(vmaxb,
+                        _mm256_xor_si256(_mm256_sub_epi32(vback, vone), vsign));
+                    __m256i vidx, vg, veq;
+                    vsel = _mm256_and_si256(vsel, vvalid);
+                    vidx = _mm256_add_epi32(_mm256_and_si256(vpos, vrm), voff);
+                    vg = _mm256_mask_i32gather_epi32(_mm256_setzero_si256(),
+                        (const int*)(const void*)data, vidx, vsel, 1);
+                    veq = _mm256_and_si256(_mm256_cmpeq_epi32(vg, vref), vsel);
+                    out |= (uint32_t)_mm256_movemask_ps(_mm256_castsi256_ps(veq))
+                        << (8 * g);
+                  }
+                }
+                live = out;
+              }
+#endif
             }
           }
         }

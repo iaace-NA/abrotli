@@ -7,6 +7,9 @@
 /* Heuristics for deciding about the UTF8-ness of strings. */
 
 #include "utf8_util.h"
+#if defined(__AVX2__)
+#include <immintrin.h>
+#endif
 
 #include "common/platform.h"
 
@@ -72,7 +75,25 @@ BROTLI_BOOL BrotliIsMostlyUTF8(
   size_t i = 0;
   while (i < length) {
     int symbol;
-    size_t bytes_read =
+    size_t bytes_read;
+#if defined(__AVX2__)
+    {
+      size_t p = (pos + i) & mask;
+      while (i + 32 <= length && p + 32 <= mask + 1) {
+        const __m256i v = _mm256_loadu_si256((const __m256i*)(const void*)&data[p]);
+        /* Bytes 0x01..0x7F are one-byte UTF-8 symbols. */
+        if ((uint32_t)_mm256_movemask_epi8(
+                _mm256_cmpgt_epi8(v, _mm256_setzero_si256())) != 0xFFFFFFFFu) {
+          break;
+        }
+        size_utf8 += 32;
+        i += 32;
+        p += 32;
+      }
+      if (i >= length) break;
+    }
+#endif
+    bytes_read =
         BrotliParseAsUTF8(&symbol, &data[(pos + i) & mask], length - i);
     i += bytes_read;
     if (symbol < 0x110000) size_utf8 += bytes_read;

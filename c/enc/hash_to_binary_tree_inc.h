@@ -144,6 +144,7 @@ static BROTLI_INLINE BackwardMatch* FN(StoreAndFindMatches)(
   for (depth_remaining = MAX_TREE_SEARCH_DEPTH; ; --depth_remaining) {
     const size_t backward = cur_ix - prev_ix;
     const size_t prev_ix_masked = prev_ix & ring_buffer_mask;
+    PREFETCH_L1(&forest[FN(LeftChildIndex)(self, prev_ix)]);
     if (backward == 0 || backward > max_backward || depth_remaining == 0) {
       if (should_reroot_tree) {
         forest[node_left] = self->invalid_pos_;
@@ -210,6 +211,7 @@ static BROTLI_INLINE size_t FN(FindAllMatches)(
   BackwardMatch* const orig_matches = matches;
   const size_t cur_ix_masked = cur_ix & ring_buffer_mask;
   size_t best_len = 1;
+  const uint32_t pf_key_ = FN(HashBytes)(&data[cur_ix_masked + 1]);
   const size_t short_match_max_backward =
       params->quality != HQ_ZOPFLIFICATION_QUALITY ? 16 : 64;
   size_t i;
@@ -283,6 +285,31 @@ static BROTLI_INLINE size_t FN(FindAllMatches)(
     }
   } else
 #endif
+#if defined(__AVX2__) && defined(BROTLI_BSR32)
+  if (BROTLI_PREDICT_TRUE(short_match_max_backward == 16 &&
+                          cur_ix_masked >= 16 && max_backward >= 15)) {
+    const __m128i b0 = _mm_set1_epi8((char)data[cur_ix_masked]);
+    const __m128i b1 = _mm_set1_epi8((char)data[cur_ix_masked + 1]);
+    const __m128i v0 = _mm_loadu_si128(
+        (const __m128i*)(const void*)(data + cur_ix_masked - 16));
+    const __m128i v1 = _mm_loadu_si128(
+        (const __m128i*)(const void*)(data + cur_ix_masked - 15));
+    uint32_t m = (uint32_t)_mm_movemask_epi8(
+        _mm_and_si128(_mm_cmpeq_epi8(v0, b0), _mm_cmpeq_epi8(v1, b1))) & 0xFFFEu;
+    while (m != 0 && best_len <= 2) {
+      uint32_t bit = BROTLI_BSR32(m);
+      size_t backward = 16u - bit;
+      size_t prev_ix = cur_ix_masked - backward;
+      const size_t len = FindMatchLengthWithLimit(
+          &data[prev_ix], &data[cur_ix_masked], max_length);
+      m ^= (1u << bit);
+      if (len > best_len) {
+        best_len = len;
+        InitBackwardMatch(matches++, backward, len);
+      }
+    }
+  } else
+#endif
   {
     size_t stop =
         cur_ix < short_match_max_backward ? 0 : cur_ix - short_match_max_backward;
@@ -308,6 +335,7 @@ static BROTLI_INLINE size_t FN(FindAllMatches)(
       }
     }
   }
+  PREFETCH_L1(&self->buckets_[pf_key_]);
   if (best_len < max_length) {
     matches = FN(StoreAndFindMatches)(self, data, cur_ix,
         ring_buffer_mask, max_length, max_backward, &best_len, matches);
