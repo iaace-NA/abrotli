@@ -306,6 +306,10 @@ static BrotliEncoderState* NewEncoder(const Params* p, size_t size_hint,
       return NULL;
     }
   }
+  /* abrotli default: quality 10 seeded search on, unless params set it. */
+  if (!ParamsHasKey(p, BROTLI_PARAM_Q10_SEEDED_SEARCH)) {
+    BrotliEncoderSetParameter(s, BROTLI_PARAM_Q10_SEEDED_SEARCH, 1);
+  }
   /* Like BrotliEncoderCompress(): tell the encoder the input size. */
   if (size_hint && !ParamsHasKey(p, BROTLI_PARAM_SIZE_HINT)) {
     BrotliEncoderSetParameter(
@@ -1049,6 +1053,8 @@ static napi_value MakeConstants(napi_env env) {
   K(BROTLI_PARAM_SIMD_HASHER);
   K(BROTLI_PARAM_HASHER_OPT);
   K(BROTLI_PARAM_MIN_BASE64_REGION_LEN);
+  /* abrotli-specific encoder parameter (not in upstream Brotli). */
+  K(BROTLI_PARAM_Q10_SEEDED_SEARCH);
   K(BROTLI_SIMD_HASHER_DEFAULT);
   K(BROTLI_SIMD_HASHER_ENABLE);
   K(BROTLI_SIMD_HASHER_DISABLE);

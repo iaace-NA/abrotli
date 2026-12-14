@@ -15,9 +15,12 @@ const {
 } = constants;
 
 // Same rule as node:zlib: a key is valid if it is an index up to the
-// largest encoder parameter (decoder keys are a subset of that range).
+// largest Brotli encoder parameter (decoder keys are a subset of that range).
+// abrotli's own parameters sit far above that range and are accepted by name.
+const kAbrotliParams = new Set([constants.BROTLI_PARAM_Q10_SEEDED_SEARCH]);
 const kMaxBrotliParam = Math.max(
-  ...Object.entries(constants).map(([k, v]) => (k.startsWith('BROTLI_PARAM_') ? v : 0)));
+  ...Object.entries(constants).map(([k, v]) =>
+    (k.startsWith('BROTLI_PARAM_') && !kAbrotliParams.has(v) ? v : 0)));
 const kMinChunk = 64;
 const kDefaultChunk = 16 * 1024;
 
@@ -104,7 +107,7 @@ function parseOptions(opts) {
     const kv = [];
     for (const key of Object.keys(opts.params)) {
       const k = Number(key);
-      if (!Number.isInteger(k) || k < 0 || k > kMaxBrotliParam) {
+      if (!Number.isInteger(k) || k < 0 || (k > kMaxBrotliParam && !kAbrotliParams.has(k))) {
         throw makeError(RangeError, 'ERR_BROTLI_INVALID_PARAM',
           `${key} is not a valid Brotli parameter`);
       }

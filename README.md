@@ -14,10 +14,12 @@ upstream.
 ## What is different from upstream Brotli
 
 - **Encoder, quality 10:** bit-exact AVX2 / structure-of-arrays speedups, plus a faster search
-  (a quicker Zopfli cost-model calibration, a cache-friendly SIMD H12 hasher, float block
-  splitting).
-- **Encoder, quality 11:** AVX2 Zopfli dynamic programming over structure-of-arrays data and an
-  AVX2 64-byte short-match scan.
+  (a quicker Zopfli cost-model calibration, a cache-friendly SIMD H12 hasher with batched AVX2
+  rejection of hash candidates that cannot beat the current match, float block splitting), and an
+  optional seeded search (`BROTLI_PARAM_Q10_SEEDED_SEARCH`: off in C, on in Node.js) that trades
+  about 0.15% of size on JSON for about 1.2-1.3x more speed.
+- **Encoder, quality 11:** AVX2 Zopfli dynamic programming over structure-of-arrays data, reuse of
+  last-distance probe results across start candidates, and an AVX2 64-byte short-match scan.
 - **Encoder, qualities 5-9:** AVX2 / AVX-512 tag matching in the hashers, and optional AVX-512
   encoder paths.
 - **Decoder:** AVX2 + BMI2 baseline (BMI2 `bzhi` bit extraction, AVX2 match copies), with optional
@@ -28,19 +30,24 @@ upstream.
 
 ## Performance
 
-Multi-threaded C library results against upstream `libbrotli`, on four AMD CPUs (Zen 3 to Zen 5)
-with the Silesia corpus, a web-asset corpus and JSON corpora. The full tables, settings and method
+Multi-threaded C library results against upstream `libbrotli`, on five CPUs (four AMD, Zen 3 to Zen 5,
+and an Intel Core Ultra 7 270K Plus) with the Silesia corpus, a web-asset corpus and JSON corpora. The full tables, settings and method
 are in [docs/bench/benchmarks.md](docs/bench/benchmarks.md).
 
 | | abrotli vs `libbrotli` |
 |---|---|
-| Compression, quality 9 | 1.28-1.43x on Silesia; 0.92-1.05x on JSON |
-| Compression, quality 10 | 1.39-2.05x |
-| Compression, quality 11 | 1.49-2.41x |
-| Decompression | -3% to +53%; mostly +5% to +15% |
+| Compression, quality 9 | 1.32-1.41x on Silesia; 0.90-1.03x on JSON |
+| Compression, quality 10 | 1.38-1.56x on Silesia; 2.02-2.34x on JSON |
+| Compression, quality 10 with seeded search (Node.js default) | 2.08-3.39x on JSON (+17% to +31% over plain quality 10, output 0.14-0.18% larger) |
+| Compression, quality 11 | 1.50-1.71x on Silesia; 2.05-3.14x on JSON |
+| Decompression | -1% to +52%; mostly +5% to +15% |
 | Compressed size | quality 9: byte-identical; quality 11: within ±0.02%; quality 10: -1.7% to +0.4% |
 
-In Node.js, against `node:zlib` (single-threaded): quality 10 and 11 compression is 1.3-1.6x
+The C library leaves seeded search off (`BROTLI_PARAM_Q10_SEEDED_SEARCH`, see
+[c/include/brotli/encode.h](c/include/brotli/encode.h)); the Node.js package turns it on and lets
+callers opt out.
+
+In Node.js, against `node:zlib` (single-threaded): quality 10 and 11 compression is 1.4-2.1x
 faster, and decompression and quality 4-5 compression are on par. See
 [node/README.md](node/README.md#benchmarks).
 

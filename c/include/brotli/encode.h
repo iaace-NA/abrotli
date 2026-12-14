@@ -276,7 +276,26 @@ typedef enum BrotliEncoderParameter {
    * LZ77 and Huffman coding.
    * Default is 2048.
    */
-  BROTLI_PARAM_MIN_BASE64_REGION_LEN = 14
+  BROTLI_PARAM_MIN_BASE64_REGION_LEN = 14,
+  /**
+   * abrotli extension: "seeded search" for quality 10.
+   *
+   * Inside a match of 16 or more bytes, the match finder starts from the
+   * length that match already guarantees and only looks for longer ones.
+   * Quality 10 gets faster on repetitive input (about 1.2-1.3x on JSON) and
+   * its output grows slightly (about 0.1-0.3%). The output is a standard
+   * Brotli stream either way.
+   *
+   * 0 (default): off, output identical to abrotli without this parameter.
+   * 1: on. Takes effect only at quality 10 when the input size is known to be
+   * at most 2 MiB (::BROTLI_PARAM_SIZE_HINT, set automatically by
+   * ::BrotliEncoderCompress); otherwise it is ignored.
+   *
+   * The value is outside the range upstream Brotli uses for its parameters,
+   * so that a future upstream parameter can not collide with it. Upstream
+   * Brotli rejects it (::BrotliEncoderSetParameter returns ::BROTLI_FALSE).
+   */
+  BROTLI_PARAM_Q10_SEEDED_SEARCH = 256
 } BrotliEncoderParameter;
 
 /**

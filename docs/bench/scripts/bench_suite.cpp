@@ -5,6 +5,13 @@
 //   bench_suite --bench <vbrotli_dec_bundle.bin> --lib <engine.so>
 //               --engine <libbrotli|avx2|avx512> --threads 8,16[,32]
 //               --qualities 9,10,11 --out <summary.tsv>
+//               [--encoder-param KEY=VALUE]...
+//
+// With --encoder-param, compression goes through the streaming API
+// (BrotliEncoderCreateInstance + BrotliEncoderSetParameter, size hint = input
+// size, one BrotliEncoderCompressStream(FINISH) call), so encoder parameters
+// such as abrotli's BROTLI_PARAM_Q10_SEEDED_SEARCH (256) can be set. Without it,
+// BrotliEncoderCompress is used as before.
 #include <brotli/decode.h>
 #include <brotli/encode.h>
 
@@ -71,12 +78,50 @@ using FnCompress = BROTLI_BOOL (*)(int, int, BrotliEncoderMode, size_t,
 using FnMaxCompressedSize = size_t (*)(size_t);
 using FnDecompress = BrotliDecoderResult (*)(size_t, const uint8_t*, size_t*,
                                              uint8_t*);
+using FnCreate = BrotliEncoderState* (*)(brotli_alloc_func, brotli_free_func, void*);
+using FnSetParam = BROTLI_BOOL (*)(BrotliEncoderState*, BrotliEncoderParameter, uint32_t);
+using FnStream = BROTLI_BOOL (*)(BrotliEncoderState*, BrotliEncoderOperation, size_t*,
+                                 const uint8_t**, size_t*, uint8_t**, size_t*);
+using FnIsFinished = BROTLI_BOOL (*)(BrotliEncoderState*);
+using FnDestroy = void (*)(BrotliEncoderState*);
 
 struct EngineApi {
   void* handle = nullptr;
   FnCompress compress = nullptr;
   FnMaxCompressedSize max_comp_size = nullptr;
   FnDecompress decompress = nullptr;
+  FnCreate create = nullptr;
+  FnSetParam set_param = nullptr;
+  FnStream stream = nullptr;
+  FnIsFinished is_finished = nullptr;
+  FnDestroy destroy = nullptr;
+  std::vector<std::pair<uint32_t, uint32_t>> extra_params;
+
+  // BrotliEncoderCompress, or the streaming API when extra_params is set.
+  bool Compress(int q, int lgwin, BrotliEncoderMode mode, size_t n,
+                const uint8_t* in, size_t* out_size, uint8_t* out) const {
+    if (extra_params.empty()) {
+      return compress(q, lgwin, mode, n, in, out_size, out) != BROTLI_FALSE;
+    }
+    BrotliEncoderState* st = create(nullptr, nullptr, nullptr);
+    if (!st) return false;
+    bool ok = set_param(st, BROTLI_PARAM_QUALITY, static_cast<uint32_t>(q)) &&
+              set_param(st, BROTLI_PARAM_LGWIN, static_cast<uint32_t>(lgwin)) &&
+              set_param(st, BROTLI_PARAM_MODE, static_cast<uint32_t>(mode)) &&
+              set_param(st, BROTLI_PARAM_SIZE_HINT,
+                        static_cast<uint32_t>(std::min<size_t>(n, 1u << 30)));
+    for (const auto& kv : extra_params) {
+      ok = ok && set_param(st, static_cast<BrotliEncoderParameter>(kv.first), kv.second);
+    }
+    size_t avail_in = n, avail_out = *out_size;
+    const uint8_t* next_in = in;
+    uint8_t* next_out = out;
+    ok = ok && stream(st, BROTLI_OPERATION_FINISH, &avail_in, &next_in, &avail_out,
+                      &next_out, nullptr) && is_finished(st);
+    destroy(st);
+    if (ok) *out_size -= avail_out;
+    return ok;
+  }
 
   explicit EngineApi(const std::string& so_path) {
     handle = dlopen(so_path.c_str(), RTLD_NOW | RTLD_LOCAL);
@@ -88,7 +133,13 @@ struct EngineApi {
         dlsym(handle, "BrotliEncoderMaxCompressedSize"));
     decompress =
         reinterpret_cast<FnDecompress>(dlsym(handle, "BrotliDecoderDecompress"));
-    if (!compress || !max_comp_size || !decompress) {
+    create = reinterpret_cast<FnCreate>(dlsym(handle, "BrotliEncoderCreateInstance"));
+    set_param = reinterpret_cast<FnSetParam>(dlsym(handle, "BrotliEncoderSetParameter"));
+    stream = reinterpret_cast<FnStream>(dlsym(handle, "BrotliEncoderCompressStream"));
+    is_finished = reinterpret_cast<FnIsFinished>(dlsym(handle, "BrotliEncoderIsFinished"));
+    destroy = reinterpret_cast<FnDestroy>(dlsym(handle, "BrotliEncoderDestroyInstance"));
+    if (!compress || !max_comp_size || !decompress || !create || !set_param ||
+        !stream || !is_finished || !destroy) {
       throw std::runtime_error("missing Brotli symbol in " + so_path);
     }
   }
@@ -209,6 +260,7 @@ int main(int argc, char** argv) {
   std::string out_path;
   std::vector<int> thread_counts = {8, 16};
   std::vector<int> qualities = {9, 10, 11};
+  std::vector<std::pair<uint32_t, uint32_t>> encoder_params;
 
   for (int i = 1; i < argc; ++i) {
     std::string a = argv[i];
@@ -224,6 +276,15 @@ int main(int argc, char** argv) {
       thread_counts = parse_ints(argv[++i]);
     } else if (a == "--qualities" && i + 1 < argc) {
       qualities = parse_ints(argv[++i]);
+    } else if (a == "--encoder-param" && i + 1 < argc) {
+      const std::string kv = argv[++i];
+      const size_t eq = kv.find('=');
+      if (eq == std::string::npos) {
+        std::fprintf(stderr, "--encoder-param needs KEY=VALUE: %s\n", kv.c_str());
+        return 2;
+      }
+      encoder_params.emplace_back(static_cast<uint32_t>(std::stoul(kv.substr(0, eq))),
+                                  static_cast<uint32_t>(std::stoul(kv.substr(eq + 1))));
     } else {
       std::fprintf(stderr, "unknown or incomplete arg: %s\n", a.c_str());
       return 2;
@@ -239,6 +300,7 @@ int main(int argc, char** argv) {
   }
 
   EngineApi api(lib_path);
+  api.extra_params = encoder_params;
   const auto t_load0 = Clock::now();
   std::vector<Entry> entries = load_bundle(bundle_path, api);
   std::fprintf(stderr,
@@ -271,7 +333,10 @@ int main(int argc, char** argv) {
       "comp_wall_ms\tcomp_MBps\tdecomp_wall_ms\tdecomp_MBps\tnote\n");
   std::fflush(out);
 
-  const std::string row_note = "engine=" + engine_name;
+  std::string row_note = "engine=" + engine_name;
+  for (const auto& kv : encoder_params) {
+    row_note += " param" + std::to_string(kv.first) + "=" + std::to_string(kv.second);
+  }
 
   for (int q : qualities) {
     if (q < 9 || q > 11) {
@@ -329,7 +394,7 @@ int main(int argc, char** argv) {
                      (pos = next.fetch_add(1, std::memory_order_relaxed)) < idx.size();) {
                   const Entry& e = entries[idx[pos]];
                   size_t out_sz = verify_bufs[pos].size();
-                  if (!api.compress(q, kLgwin, e.mode, e.raw.size(),
+                  if (!api.Compress(q, kLgwin, e.mode, e.raw.size(),
                                     e.raw.data(), &out_sz,
                                     verify_bufs[pos].data())) {
                     failures.fetch_add(1, std::memory_order_relaxed);
@@ -409,7 +474,7 @@ int main(int argc, char** argv) {
                      (pos = next.fetch_add(1, std::memory_order_relaxed)) < idx.size();) {
                   const Entry& e = entries[idx[pos]];
                   size_t out_sz = obuf.size();
-                  if (!api.compress(q, kLgwin, e.mode, e.raw.size(),
+                  if (!api.Compress(q, kLgwin, e.mode, e.raw.size(),
                                     e.raw.data(), &out_sz, obuf.data())) {
                     failures.fetch_add(1, std::memory_order_relaxed);
                     return;

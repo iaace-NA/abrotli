@@ -786,6 +786,12 @@ static size_t ZopfliIterateFastQ11(size_t num_bytes, size_t position,
     uint16_t ic;
     size_t l;
     for (ic = 0; ic < 24; ++ic) {
+      cmd_cost_tbl[ic][0] = cmd_cost_tbl[ic][1] = 0.0f;
+      last_cmd_tbl[ic][0] = last_cmd_tbl[ic][1] = 0.0f;
+      for (l = max_zopfli_len + 1; l < max_zopfli_len + 16; ++l) {
+        cmd_cost_tbl[ic][l] = 0.0f;
+        last_cmd_tbl[ic][l] = 0.0f;
+      }
       for (l = 2; l <= max_zopfli_len; ++l) {
         const uint16_t cc = GetCopyLengthCode(l);
         const float cext = (float)GetCopyExtra(cc);
@@ -811,6 +817,16 @@ static size_t ZopfliIterateFastQ11(size_t num_bytes, size_t position,
     size_t min_len;
     size_t k;
     size_t qsize;
+    /* Start candidates at one position mostly share a last-distance cache.
+       The 16 probes depend only on that cache, the position and min_len, so
+       their accepted (code, old best, length) triples are kept per distinct
+       cache and replayed for later candidates. */
+    size_t memo_cnt;
+    int memo_dc[8][4];
+    uint8_t memo_n[8];
+    uint8_t memo_j[8][16];
+    uint32_t memo_old[8][16];
+    uint32_t memo_len[8][16];
 
     EvaluateNodeSoA(position + stream_offset, i, max_backward_limit,
                     dist_cache, model, costs, &queue, nodes);
@@ -823,6 +839,7 @@ static size_t ZopfliIterateFastQ11(size_t num_bytes, size_t position,
     }
 
     qsize = BROTLI_MIN(size_t, max_iters, StartPosQueueSize(&queue));
+    memo_cnt = 0;
     for (k = 0; k < qsize; ++k) {
       const PosData* posdata = StartPosQueueAt(&queue, k);
       const size_t start = posdata->pos;
@@ -841,8 +858,32 @@ static size_t ZopfliIterateFastQ11(size_t num_bytes, size_t position,
       };
 
       /* 16 distance-ring probes (SIMD continuation pre-filter when non-wrapping). */
+      size_t memo_hit = memo_cnt;
       if (BROTLI_PREDICT_TRUE(pos <= ringbuffer_mask && best_len < max_len)) {
+        for (memo_hit = 0; memo_hit < memo_cnt; ++memo_hit) {
+          if (memo_dc[memo_hit][0] == d0 && memo_dc[memo_hit][1] == d1 &&
+              memo_dc[memo_hit][2] == d2 && memo_dc[memo_hit][3] == d3) break;
+        }
+      }
+      if (memo_hit < memo_cnt) {
+        size_t e;
+        for (e = 0; e < memo_n[memo_hit]; ++e) {
+          const size_t j = memo_j[memo_hit][e];
+          const size_t r = RelaxRingMatchQ10(
+              nodes, costs, i, start, memo_old[memo_hit][e],
+              memo_len[memo_hit][e], (size_t)dc16[j], j, inscode,
+              base_cost, base_cost + cost_dist[j], max_zopfli_len,
+              cmd_cost_tbl[inscode], last_cmd_tbl[inscode], cost_cmd);
+          result = BROTLI_MAX(size_t, result, r);
+        }
+      } else if (BROTLI_PREDICT_TRUE(pos <= ringbuffer_mask && best_len < max_len)) {
         const size_t init_best = best_len;
+        const size_t memo_ix = memo_cnt++;
+        memo_dc[memo_ix][0] = d0;
+        memo_dc[memo_ix][1] = d1;
+        memo_dc[memo_ix][2] = d2;
+        memo_dc[memo_ix][3] = d3;
+        memo_n[memo_ix] = 0;
         const uint8_t* cont_ptr = ringbuffer + pos + init_best;
         const uint8_t cont = ringbuffer[cur_ix_masked + init_best];
         const size_t lim = BROTLI_MIN(size_t, max_distance, pos);
@@ -905,6 +946,10 @@ static size_t ZopfliIterateFastQ11(size_t num_bytes, size_t position,
                   base_cost, base_cost + cost_dist[j], max_zopfli_len,
                   cmd_cost_tbl[inscode], last_cmd_tbl[inscode], cost_cmd);
               result = BROTLI_MAX(size_t, result, r);
+              memo_j[memo_ix][memo_n[memo_ix]] = (uint8_t)j;
+              memo_old[memo_ix][memo_n[memo_ix]] = (uint32_t)best_len;
+              memo_len[memo_ix][memo_n[memo_ix]] = (uint32_t)len;
+              memo_n[memo_ix]++;
               best_len = len;
             }
           }
@@ -980,11 +1025,15 @@ static size_t ZopfliIterateFastQ11(size_t num_bytes, size_t position,
           } else {
 #if defined(__AVX2__)
             __m256 vdc = _mm256_set1_ps(dist_cost);
-            while (len + 8 <= max_match_len + 1) {
+            /* The last step is narrower than 8 lengths: lanes past
+               max_match_len are computed and masked off (both arrays are
+               padded, see the table setup). */
+            while (len <= max_match_len) {
+              const size_t nl = BROTLI_MIN(size_t, 8, max_match_len - len + 1);
               __m256 vc = _mm256_add_ps(vdc, _mm256_loadu_ps(&row[len]));
               __m256 vcur = _mm256_loadu_ps(&costs[i + len]);
               unsigned mask = (unsigned)_mm256_movemask_ps(
-                  _mm256_cmp_ps(vc, vcur, _CMP_LT_OQ));
+                  _mm256_cmp_ps(vc, vcur, _CMP_LT_OQ)) & ((1u << nl) - 1u);
               if (mask != 0) {
                 float tmpc[8];
                 _mm256_storeu_ps(tmpc, vc);
@@ -997,7 +1046,7 @@ static size_t ZopfliIterateFastQ11(size_t num_bytes, size_t position,
                   result = BROTLI_MAX(size_t, result, l);
                 }
               }
-              len += 8;
+              len += nl;
             }
 #endif
             for (; len <= max_match_len; ++len) {
@@ -1140,8 +1189,37 @@ static BROTLI_INLINE size_t RelaxRingMatchQ10(
     const float* BROTLI_RESTRICT last_row,
     const float* BROTLI_RESTRICT cost_cmd) {
   size_t result = 0;
-  size_t l;
-  for (l = best_len + 1; l <= len; ++l) {
+  size_t l = best_len + 1;
+#if defined(__AVX2__)
+  {
+    /* Lengths inside the fused cost tables, 8 at a time. Same single float
+       add per length as the scalar loop below. */
+    const size_t tbl_end = BROTLI_MIN(size_t, len, max_zopfli_len);
+    const float* BROTLI_RESTRICT row = (j == 0) ? last_row : cmd_row;
+    const __m256 vadd = _mm256_set1_ps(j == 0 ? base_cost : dist_cost);
+    while (l <= tbl_end) {
+      const size_t nl = BROTLI_MIN(size_t, 8, tbl_end - l + 1);
+      const __m256 vc = _mm256_add_ps(vadd, _mm256_loadu_ps(&row[l]));
+      unsigned mask = (unsigned)_mm256_movemask_ps(
+          _mm256_cmp_ps(vc, _mm256_loadu_ps(&costs[i + l]), _CMP_LT_OQ)) &
+          ((1u << nl) - 1u);
+      if (mask != 0) {
+        float tmpc[8];
+        _mm256_storeu_ps(tmpc, vc);
+        while (mask) {
+          const unsigned b = (unsigned)AbrotliCtz32((uint32_t)mask);
+          const size_t ll = l + b;
+          mask &= mask - 1;
+          costs[i + ll] = tmpc[b];
+          UpdateZopfliNode(nodes, i, start, ll, ll, backward, j + 1, tmpc[b]);
+          result = BROTLI_MAX(size_t, result, ll);
+        }
+      }
+      l += nl;
+    }
+  }
+#endif
+  for (; l <= len; ++l) {
     float cost;
     if (l <= max_zopfli_len) {
       cost = (j == 0 ? base_cost : dist_cost) +
@@ -1205,6 +1283,12 @@ static size_t BrotliZopfliComputeShortestPathFastQ10(
     uint16_t ic;
     size_t l;
     for (ic = 0; ic < 24; ++ic) {
+      cmd_cost_tbl[ic][0] = cmd_cost_tbl[ic][1] = 0.0f;
+      last_cmd_tbl[ic][0] = last_cmd_tbl[ic][1] = 0.0f;
+      for (l = max_zopfli_len + 1; l < max_zopfli_len + 16; ++l) {
+        cmd_cost_tbl[ic][l] = 0.0f;
+        last_cmd_tbl[ic][l] = 0.0f;
+      }
       for (l = 2; l <= max_zopfli_len; ++l) {
         uint16_t cc = GetCopyLengthCode(l);
         float cext = (float)GetCopyExtra(cc);
@@ -1252,6 +1336,16 @@ static size_t BrotliZopfliComputeShortestPathFastQ10(
     } \
   } while (0)
 
+  /* Seeded search (BROTLI_PARAM_Q10_SEEDED_SEARCH, H12 only): the longest
+     match of at least kSeedMinMatch bytes seen so far covers the positions up
+     to seed_end, where its tail at distance seed_dist is a known match. */
+  const BROTLI_BOOL seeded =
+      TO_BROTLI_BOOL(use_h12 && params->q10_seeded_search);
+  static const size_t kSeedMinMatch = 16;
+  static const size_t kSeedMinTail = 6;
+  size_t seed_end = 0;
+  size_t seed_dist = 0;
+
   for (size_t i = 0; i + hash_len - 1 < num_bytes; ++i) {
     const size_t pos = position + i;
     const size_t cur_ix_masked = pos & ringbuffer_mask;
@@ -1259,13 +1353,30 @@ static size_t BrotliZopfliComputeShortestPathFastQ10(
     const size_t dictionary_start =
         BROTLI_MIN(size_t, pos + stream_offset, max_backward_limit);
     const size_t max_len = num_bytes - i;
-    size_t num_matches = use_h12 ?
-        FindAllMatchesH12(&hasher->privat._H12,
-            params->dictionary.contextual.dict[0], ringbuffer, ringbuffer_mask,
-            pos, max_len, max_distance, dictionary_start, params, matches) :
-        FindAllMatchesH10(&hasher->privat._H10,
-            params->dictionary.contextual.dict[0], ringbuffer, ringbuffer_mask,
-            pos, max_len, max_distance, dictionary_start, params, matches);
+    size_t num_matches;
+    if (use_h12) {
+      const size_t seed_len =
+          (seeded && i + kSeedMinTail <= seed_end && seed_end - i < max_len &&
+           seed_dist <= max_distance) ? seed_end - i : 0;
+      num_matches = FindAllMatchesSeededH12(&hasher->privat._H12,
+          params->dictionary.contextual.dict[0], ringbuffer, ringbuffer_mask,
+          pos, max_len, max_distance, dictionary_start, params,
+          seed_len, seed_dist, matches);
+      if (seeded && num_matches > 0) {
+        const BackwardMatch* last = &matches[num_matches - 1];
+        const size_t last_len = BackwardMatchLength(last);
+        /* Distances above max_distance are static dictionary references. */
+        if (last_len >= kSeedMinMatch && last->distance <= max_distance &&
+            i + last_len > seed_end) {
+          seed_end = i + last_len;
+          seed_dist = last->distance;
+        }
+      }
+    } else {
+      num_matches = FindAllMatchesH10(&hasher->privat._H10,
+          params->dictionary.contextual.dict[0], ringbuffer, ringbuffer_mask,
+          pos, max_len, max_distance, dictionary_start, params, matches);
+    }
     if (num_matches > 0 &&
         BackwardMatchLength(&matches[num_matches - 1]) > max_zopfli_len) {
       matches[0] = matches[num_matches - 1];
@@ -1435,11 +1546,15 @@ static size_t BrotliZopfliComputeShortestPathFastQ10(
           } else {
 #if defined(__AVX2__)
             __m256 vdc = _mm256_set1_ps(dist_cost);
-            while (len + 8 <= max_match_len + 1) {
+            /* The last step is narrower than 8 lengths: lanes past
+               max_match_len are computed and masked off (both arrays are
+               padded, see the table setup). */
+            while (len <= max_match_len) {
+              const size_t nl = BROTLI_MIN(size_t, 8, max_match_len - len + 1);
               __m256 vc = _mm256_add_ps(vdc, _mm256_loadu_ps(&row[len]));
               __m256 vcur = _mm256_loadu_ps(&costs[i + len]);
               unsigned mask = (unsigned)_mm256_movemask_ps(
-                  _mm256_cmp_ps(vc, vcur, _CMP_LT_OQ));
+                  _mm256_cmp_ps(vc, vcur, _CMP_LT_OQ)) & ((1u << nl) - 1u);
               if (mask != 0) {
                 float tmpc[8];
                 _mm256_storeu_ps(tmpc, vc);
@@ -1452,7 +1567,7 @@ static size_t BrotliZopfliComputeShortestPathFastQ10(
                   result = BROTLI_MAX(size_t, result, l);
                 }
               }
-              len += 8;
+              len += nl;
             }
 #endif
             for (; len <= max_match_len; ++len) {

@@ -46,6 +46,7 @@ typedef struct BrotliEncoderParams {
   size_t min_base64_region_len;
   BrotliEncoderSimdHasher simd_hasher;
   BROTLI_BOOL hasher_opt;
+  BROTLI_BOOL q10_seeded_search;
 } BrotliEncoderParams;
 
 #endif  /* BROTLI_ENC_PARAMS_H_ */
