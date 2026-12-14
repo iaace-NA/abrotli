@@ -59,6 +59,31 @@ Any other input type throws `TypeError` with `code === 'ERR_INVALID_ARG_TYPE'`. 
 - `flush` / `finishFlush` (streams): `BROTLI_OPERATION_PROCESS` (default for `flush`),
   `BROTLI_OPERATION_FLUSH`, `BROTLI_OPERATION_FINISH` (default for `finishFlush`).
 
+#### Quality 10 seeded search (on by default)
+
+This package turns on abrotli's `BROTLI_PARAM_Q10_SEEDED_SEARCH` for every encoder, which the C
+library leaves off. At quality 10, inside a match of 16 or more bytes, the match finder starts from
+the length that match already guarantees and only looks for longer ones. On repetitive input such as
+JSON this makes quality 10 about 1.2-1.3x faster, and the output about 0.1-0.3% larger; it is still a
+standard Brotli stream that any decoder reads. It applies only to inputs of at most 2 MiB (one-shot
+calls pass the input size; streams use the first chunk's size unless `BROTLI_PARAM_SIZE_HINT` is set),
+and other qualities are not affected.
+
+To opt out, for example to get the same bytes as the C library's default:
+
+```js
+const { brotliCompressSync, constants } = require('abrotli');
+brotliCompressSync(input, {
+  params: {
+    [constants.BROTLI_PARAM_QUALITY]: 10,
+    [constants.BROTLI_PARAM_Q10_SEEDED_SEARCH]: 0,
+  },
+});
+```
+
+The same `params` work for the callback, promise and stream APIs. Values other than 0 and 1 throw
+`ERR_ZLIB_INITIALIZATION_FAILED`.
+
 ### One-shot
 
 | Function | Returns |
@@ -106,8 +131,9 @@ Unlike `node:zlib`, whose callback functions quietly treat a `null` input as emp
 - `constants`: every `BROTLI_*` key of `zlib.constants`, with the same values, plus the encoder
   parameters that are newer than the Brotli release bundled with Node.js (`BROTLI_PARAM_STREAM_OFFSET` = 9,
   `BROTLI_PARAM_BASE64_MODE` = 10, `BROTLI_PARAM_MAX_BASE64_REGIONS` = 11, `BROTLI_PARAM_SIMD_HASHER` = 12,
-  `BROTLI_PARAM_HASHER_OPT` = 13, `BROTLI_PARAM_MIN_BASE64_REGION_LEN` = 14) and the
-  `BROTLI_SIMD_HASHER_*` values.
+  `BROTLI_PARAM_HASHER_OPT` = 13, `BROTLI_PARAM_MIN_BASE64_REGION_LEN` = 14), the
+  `BROTLI_SIMD_HASHER_*` values, and abrotli's own `BROTLI_PARAM_Q10_SEEDED_SEARCH` = 256 (see
+  [Quality 10 seeded search](#quality-10-seeded-search-on-by-default)).
 - `isa`: `'avx2'` or `'avx512'`.
 - `version`: the abrotli library version, e.g. `'1.2.0'`.
 - `cpuFeatures`: `{ avx2, bmi1, bmi2, osYmm, avx512f, avx512bw, avx512vl, avx512dq, avx512vbmi, osZmm }` booleans.
@@ -161,40 +187,42 @@ concurrent workers, repeated load/unload, and terminating a worker mid-compressi
 Node.js 24.18.0 (whose `node:zlib` bundles brotli 1.2.0). Single-threaded sync calls, median of
 repeated runs, MB/s = 10^6 uncompressed bytes per second for both encode and decode. Decode rows
 decode the same `node:zlib`-produced stream with both libraries. Ratio = compressed / original size.
+Quality 10 rows use the package defaults, so seeded search is on; the 4 MiB payload is above its 2 MiB
+limit, and the two smaller payloads are not repetitive enough for it to change much.
 
 AVX2 build (the default):
 
 | payload | op | q | abrotli MB/s | zlib MB/s | speedup | abrotli ratio | zlib ratio |
 |---|---|---:|---:|---:|---:|---:|---:|
-| small (1 KB JSON) | encode | 4 | 101.8 | 103.3 | 0.99 | 0.2192 | 0.2192 |
-| | encode | 5 | 89.8 | 88.4 | 1.02 | 0.2144 | 0.2144 |
-| | encode | 10 | 5.09 | 3.63 | 1.40 | 0.2106 | 0.2106 |
-| | encode | 11 | 2.33 | 1.46 | 1.59 | 0.2067 | 0.2067 |
-| | decode | 11 | 313.3 | 314.2 | 1.00 | | |
-| medium (64 KB text) | encode | 4 | 97.7 | 99.1 | 0.99 | 0.3854 | 0.3854 |
-| | encode | 5 | 68.4 | 67.1 | 1.02 | 0.3676 | 0.3676 |
-| | encode | 10 | 6.01 | 4.05 | 1.48 | 0.3311 | 0.3342 |
-| | encode | 11 | 2.08 | 1.49 | 1.39 | 0.3265 | 0.3265 |
-| | decode | 11 | 700.1 | 674.5 | 1.04 | | |
-| large (4 MiB text) | encode | 4 | 342.8 | 344.2 | 1.00 | 0.1019 | 0.1019 |
-| | encode | 5 | 210.4 | 218.2 | 0.96 | 0.0964 | 0.0964 |
-| | encode | 10 | 13.67 | 10.07 | 1.36 | 0.0884 | 0.0892 |
-| | encode | 11 | 6.21 | 4.10 | 1.52 | 0.0870 | 0.0870 |
-| | decode | 11 | 1382.0 | 1320.7 | 1.05 | | |
-| medium, async | 8 concurrent `brotliCompressAsync` | 5 | 269.0 | 236.3 | 1.14 | | |
+| small (1 KB JSON) | encode | 4 | 102.2 | 102.9 | 0.99 | 0.2192 | 0.2192 |
+| | encode | 5 | 89.7 | 88.4 | 1.02 | 0.2144 | 0.2144 |
+| | encode | 10 | 5.23 | 3.65 | 1.43 | 0.2106 | 0.2106 |
+| | encode | 11 | 3.01 | 1.47 | 2.05 | 0.2067 | 0.2067 |
+| | decode | 11 | 308.6 | 312.3 | 0.99 | | |
+| medium (64 KB text) | encode | 4 | 97.2 | 98.6 | 0.99 | 0.3854 | 0.3854 |
+| | encode | 5 | 68.4 | 66.8 | 1.02 | 0.3676 | 0.3676 |
+| | encode | 10 | 6.36 | 4.02 | 1.58 | 0.3312 | 0.3342 |
+| | encode | 11 | 2.26 | 1.47 | 1.54 | 0.3265 | 0.3265 |
+| | decode | 11 | 700.1 | 682.5 | 1.03 | | |
+| large (4 MiB text) | encode | 4 | 341.2 | 342.2 | 1.00 | 0.1019 | 0.1019 |
+| | encode | 5 | 209.2 | 217.9 | 0.96 | 0.0964 | 0.0964 |
+| | encode | 10 | 15.42 | 10.05 | 1.53 | 0.0884 | 0.0892 |
+| | encode | 11 | 6.87 | 4.08 | 1.68 | 0.0870 | 0.0870 |
+| | decode | 11 | 1376.5 | 1315.7 | 1.05 | | |
+| medium, async | 8 concurrent `brotliCompressAsync` | 5 | 270.2 | 236.2 | 1.14 | | |
 
 AVX-512 build (`ABROTLI_ISA=avx512`), same machine and run:
 
 | payload | op | q | abrotli MB/s | zlib MB/s | speedup |
 |---|---|---:|---:|---:|---:|
-| small | encode | 10 / 11 | 5.07 / 2.27 | 3.64 / 1.46 | 1.39 / 1.56 |
-| medium | encode | 10 / 11 | 5.75 / 1.94 | 4.02 / 1.48 | 1.43 / 1.31 |
-| large | encode | 4 / 5 | 332.1 / 215.8 | 354.5 / 221.0 | 0.94 / 0.98 |
-| large | encode | 10 / 11 | 13.11 / 5.80 | 9.95 / 4.11 | 1.32 / 1.41 |
-| large | decode | 11 | 1324.7 | 1306.2 | 1.01 |
-| medium, async | compress, 8 concurrent | 5 | 265.2 | 236.2 | 1.12 |
+| small | encode | 10 / 11 | 5.13 / 2.92 | 3.67 / 1.49 | 1.40 / 1.97 |
+| medium | encode | 10 / 11 | 6.19 / 2.13 | 4.06 / 1.48 | 1.52 / 1.44 |
+| large | encode | 4 / 5 | 340.0 / 219.3 | 343.5 / 217.3 | 0.99 / 1.01 |
+| large | encode | 10 / 11 | 15.23 / 6.57 | 10.06 / 4.14 | 1.51 / 1.59 |
+| large | decode | 11 | 1321.1 | 1311.7 | 1.01 |
+| medium, async | compress, 8 concurrent | 5 | 265.1 | 237.1 | 1.12 |
 
-On this CPU the AVX-512 build is no faster than the AVX2 build (q11 on 4 MiB: 5.80 vs 6.21 MB/s), which
+On this CPU the AVX-512 build is no faster than the AVX2 build (q11 on 4 MiB: 6.57 vs 6.87 MB/s), which
 is why AVX2 is the default. These are single runs on one CPU; results on other CPUs, Intel ones in
 particular, may differ. For the C library's multi-threaded results on more CPUs and corpora, see
 [docs/bench/benchmarks.md](../docs/bench/benchmarks.md).
